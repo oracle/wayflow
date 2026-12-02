@@ -11,7 +11,7 @@
 # docs-title: WayFlow Code Example - How to connect MCP tools to Assistants
 
 # .. start-##Create_a_MCP_Server
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 
 PAYSLIPS = [
     {
@@ -43,13 +43,11 @@ PAYSLIPS = [
     },
 ]
 
-def create_server(host: str, port: int):
+def create_server():
     """Create and configure the MCP server"""
-    server = FastMCP(
+    server = MCPServer(
         name="Example MCP Server",
         instructions="A MCP Server.",
-        host=host,
-        port=port,
     )
 
     @server.tool(description="Return session details for the current user")
@@ -70,22 +68,22 @@ def create_server(host: str, port: int):
 def start_mcp_server() -> str:
     host: str = "localhost"
     port: int = 8080
-    server = create_server(host=host, port=port)
-    server.run(transport="sse")
+    server = create_server()
+    server.run(transport="streamable-http", host=host, port=port)
 
-    return f"http://{host}:{port}/sse"
+    return f"http://{host}:{port}/mcp"
 
 # mcp_server_url = start_mcp_server() # <--- Move the code above to a separate file then uncomment
 # .. end-##Create_a_MCP_Server
 # .. start-##_Imports_for_this_guide
 from wayflowcore.executors.executionstatus import FinishedStatus, UserMessageRequestStatus
 from wayflowcore.agent import Agent
-from wayflowcore.mcp import MCPTool, MCPToolBox, SSETransport, authless_mcp_enabled
+from wayflowcore.mcp import MCPTool, MCPToolBox, StreamableHTTPTransport, authless_mcp_enabled
 from wayflowcore.flow import Flow
 from wayflowcore.retrypolicy import RetryPolicy
 from wayflowcore.steps import ToolExecutionStep
 
-mcp_server_url = f"http://localhost:8080/sse" # change to your own URL
+mcp_server_url = f"http://localhost:8080/mcp" # change to your own URL
 # We will see below how to connect a specific tool to an assistant, e.g.
 MCP_TOOL_NAME = "get_user_session"
 MCP_TOOLBOX_TOOL_FILTER = ["get_user_session", "get_payslips"]
@@ -107,7 +105,7 @@ if MCP_TOOL_NAME != "get_user_session": # docs-skiprow
     MCP_TOOLBOX_TOOL_FILTER = [MCP_TOOL_NAME] # docs-skiprow
 
 # .. start-##_Connecting_an_agent_to_the_MCP_server
-mcp_client = SSETransport(url=mcp_server_url)
+mcp_client = StreamableHTTPTransport(url=mcp_server_url)
 with authless_mcp_enabled(): # <--- See https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization#security-considerations
     mcp_toolbox = MCPToolBox(client_transport=mcp_client)
 

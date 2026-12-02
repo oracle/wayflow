@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, cast
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 
 logger = logging.getLogger(__name__)
 
@@ -769,7 +769,7 @@ def _derive_artifact_urls(base_url: str) -> tuple[str, str]:
     )
 
 
-def _build_server(*, base_url: str, cache_dir: Path) -> FastMCP:
+def _build_server(*, base_url: str, cache_dir: Path) -> MCPServer:
     zip_url, tree_url = _derive_artifact_urls(base_url)
 
     logger.info("Fetching docs tree from %s", tree_url)
@@ -799,7 +799,7 @@ def _build_server(*, base_url: str, cache_dir: Path) -> FastMCP:
         zf.extractall(docs_root)
 
     tool_description = _TOOL_DESCRIPTION_TEMPLATE.format(doc_tree=doc_tree.rstrip())
-    server = FastMCP(
+    server = MCPServer(
         name="Docs Context MCP Server",
         instructions="Provides safe navigation and excerpt retrieval for Markdown docs.",
     )

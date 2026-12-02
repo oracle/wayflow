@@ -26,7 +26,7 @@ To install WayFlow from PyPI:
 
 .. only:: stable
 
-   To install ``wayflowcore`` (on Python 3.10), use the following command to install it from PyPI:
+   To install ``wayflowcore`` (on Python 3.11), use the following command to install it from PyPI:
 
    .. code-block:: bash
       :substitutions:
@@ -35,7 +35,7 @@ To install WayFlow from PyPI:
 
 .. only:: dev
 
-   To install ``wayflowcore`` (on Python 3.10), use the following command to install it from source:
+   To install ``wayflowcore`` (on Python 3.11), use the following command to install it from source:
 
    .. code-block:: bash
       :substitutions:
