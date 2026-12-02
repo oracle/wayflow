@@ -4,19 +4,19 @@
 # (LICENSE-APACHE or http://www.apache.org/licenses/LICENSE-2.0) or Universal Permissive License
 # (UPL) 1.0 (LICENSE-UPL or https://oss.oracle.com/licenses/upl), at your option.
 
-import datetime
 import logging
 import ssl
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Dict, List, Literal, Optional, cast
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Dict, List, Literal, Optional
 
-import httpx
 import httpx2
 from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 from typing_extensions import TypeAlias
 
 from wayflowcore.auth.auth import AuthConfig, OAuthClientConfig, OAuthConfig, PKCEMethod, PKCEPolicy
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SessionParameters(SerializableDataclassMixin, SerializableObject):
-    """Keyword arguments for the MCP ClientSession constructor."""
+    """Keyword arguments for the MCP client."""
 
     _can_be_referenced: ClassVar[bool] = False
 
@@ -50,11 +50,7 @@ class SessionParameters(SerializableDataclassMixin, SerializableObject):
     high-throughput scenarios."""
 
     def to_dict(self) -> Dict[str, Any]:
-        self_as_dict = asdict(self)
-        self_as_dict["read_timeout_seconds"] = datetime.timedelta(
-            seconds=self_as_dict["read_timeout_seconds"]
-        )
-        return self_as_dict
+        return asdict(self)
 
 
 class ClientTransport(SerializableObject, ABC):
@@ -62,11 +58,12 @@ class ClientTransport(SerializableObject, ABC):
     Base class for different MCP client transport mechanisms.
 
     A Transport is responsible for establishing and managing connections
-    to an MCP server, and providing a ClientSession within an async context.
+    to an MCP server and providing a transport for the MCP client.
     """
 
     session_parameters: SessionParameters = field(default_factory=SessionParameters)
     """Arguments for the MCP session."""
+    _protocol_mode: ClassVar[Literal["auto", "legacy"]] = "auto"
 
     _authless_mcp_approved: bool = False
     """Internal runtime-only flag used to allow authless MCP after scoped opt-in."""
@@ -87,7 +84,7 @@ class ClientTransportWithAuth(ClientTransport, ABC):
     Base class for different MCP client transport mechanisms with Oauth
 
     A Transport is responsible for establishing and managing connections
-    to an MCP server, and providing a ClientSession within an async context.
+    to an MCP server and providing a transport for the MCP client.
     """
 
     auth: Optional["AuthConfig"] = None
@@ -201,8 +198,9 @@ class RemoteBaseTransport(SerializableDataclass, ClientTransport, ABC):
     """Auth Configuration. Defaults to None."""
 
     follow_redirects: bool = True
-    """Whether to automatically follow HTTP redirects (e.g., 301, 302) during requests.
-    If True, the client will transparently handle and follow redirects.
+    """Whether to follow MCP endpoint redirects. The SDK follows only redirects
+    that preserve the request method and stay within the endpoint's origin,
+    including HTTP-to-HTTPS upgrades on the same host using default ports.
     Defaults to True."""
 
     session_parameters: SessionParameters = field(default_factory=SessionParameters)
@@ -282,38 +280,23 @@ class _HttpxClientFactory:
         self.follow_redirects = follow_redirects
         self.retry_policy = retry_policy
 
-    @staticmethod
-    def _normalize_timeout(timeout: httpx.Timeout | httpx2.Timeout) -> httpx2.Timeout:
-        """Convert timeout values from MCP's legacy HTTP client API.
-
-        MCP 1.x constructs its factory argument with ``httpx.Timeout``.
-        That class has the same public timeout fields as ``httpx2.Timeout``, but
-        the two classes are intentionally not interchangeable. Passing the MCP
-        value through unchanged eventually makes ``httpcore2`` pass the object
-        to AnyIO where a numeric timeout is expected.
-        """
-        if isinstance(timeout, httpx2.Timeout):
-            return timeout
-        return httpx2.Timeout(**timeout.as_dict())
-
     def __call__(
         self,
         headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | httpx2.Timeout | None = None,
+        timeout: httpx2.Timeout | None = None,
         auth: httpx2.Auth | None = None,
     ) -> httpx2.AsyncClient:
         # Set MCP defaults
         kwargs: dict[str, Any] = {
-            "follow_redirects": self.follow_redirects,
             "verify": self.verify,
         }
+        # The SDK follows same-origin redirects up to the client's redirect limit.
+        if not self.follow_redirects:
+            kwargs["max_redirects"] = 0
         # Handle timeout
         if self.retry_policy is not None:
             timeout = httpx2.Timeout(self.retry_policy.request_timeout)
-        if timeout is None:
-            kwargs["timeout"] = httpx2.Timeout(30.0)
-        else:
-            kwargs["timeout"] = self._normalize_timeout(timeout)
+        kwargs["timeout"] = timeout if timeout is not None else httpx2.Timeout(30.0)
         # Handle headers
         if headers is not None:
             kwargs["headers"] = headers
@@ -325,10 +308,29 @@ class _HttpxClientFactory:
         return httpx2.AsyncClient(**kwargs)
 
 
+@asynccontextmanager
+async def _streamable_http_transport(
+    transport: RemoteBaseTransport,
+    client_factory: _HttpxClientFactory,
+    auth: httpx2.Auth | None,
+) -> AsyncGenerator[Any, None]:
+    async with client_factory(
+        headers=transport._merged_headers,
+        timeout=httpx2.Timeout(transport.timeout, read=transport.sse_read_timeout),
+        auth=auth,
+    ) as http_client:
+        async with streamable_http_client(transport.url, http_client=http_client) as streams:
+            yield streams
+
+
 @dataclass
 class SSETransport(RemoteBaseTransport, ClientTransportWithAuth, SerializableObject):
     """
-    Transport implementation that connects to an MCP server via Server-Sent Events.
+    Transport for servers using the legacy HTTP+SSE protocol.
+
+    .. note::
+        Streamable HTTP replaced HTTP+SSE in MCP 2025-03-26. This transport remains
+        available for existing servers.
 
     .. warning::
         This transport should be used for prototyping only. For production, please use
@@ -341,21 +343,18 @@ class SSETransport(RemoteBaseTransport, ClientTransportWithAuth, SerializableObj
 
     """
 
+    _protocol_mode: ClassVar[Literal["legacy"]] = "legacy"
+
     def _get_client_transport_cm(self) -> ClientTransportContextManagerType:
         return sse_client(
             url=self.url,
             headers=self._merged_headers,
             timeout=self.timeout,
             sse_read_timeout=self.sse_read_timeout,
-            # MCP 1.x is typed against httpx, while this compatibility adapter
-            # intentionally supplies httpx2 objects at runtime.
-            auth=cast(Any, self._get_auth_provider()),
-            httpx_client_factory=cast(
-                Any,
-                _HttpxClientFactory(
-                    follow_redirects=self.follow_redirects,
-                    retry_policy=self.retry_policy,
-                ),
+            auth=self._get_auth_provider(),
+            httpx_client_factory=_HttpxClientFactory(
+                follow_redirects=self.follow_redirects,
+                retry_policy=self.retry_policy,
             ),
         )
 
@@ -384,7 +383,10 @@ class HTTPmTLSBaseTransport(RemoteBaseTransport):
 @dataclass
 class SSEmTLSTransport(HTTPmTLSBaseTransport, ClientTransportWithAuth, SerializableObject):
     """
-    Transport layer for SSE with mTLS (mutual Transport Layer Security).
+    Transport layer for legacy HTTP+SSE with mTLS (mutual Transport Layer Security).
+
+    Streamable HTTP replaced HTTP+SSE in MCP 2025-03-26. This transport remains
+    available for existing servers.
 
     This transport establishes a secure, mutually authenticated TLS connection to the MCP server using client
     certificates. Production deployments MUST use this transport to ensure both client and server identities
@@ -418,25 +420,22 @@ class SSEmTLSTransport(HTTPmTLSBaseTransport, ClientTransportWithAuth, Serializa
 
     """
 
+    _protocol_mode: ClassVar[Literal["legacy"]] = "legacy"
+
     def _get_client_transport_cm(self) -> ClientTransportContextManagerType:
         return sse_client(
             self.url,
             headers=self._merged_headers,
             timeout=self.timeout,
             sse_read_timeout=self.sse_read_timeout,
-            # MCP 1.x is typed against httpx, while this compatibility adapter
-            # intentionally supplies httpx2 objects at runtime.
-            auth=cast(Any, self._get_auth_provider()),
-            httpx_client_factory=cast(
-                Any,
-                _HttpxClientFactory(
-                    key_file=self.key_file,
-                    cert_file=self.cert_file,
-                    ssl_ca_cert=self.ssl_ca_cert,
-                    check_hostname=self.check_hostname,
-                    follow_redirects=self.follow_redirects,
-                    retry_policy=self.retry_policy,
-                ),
+            auth=self._get_auth_provider(),
+            httpx_client_factory=_HttpxClientFactory(
+                key_file=self.key_file,
+                cert_file=self.cert_file,
+                ssl_ca_cert=self.ssl_ca_cert,
+                check_hostname=self.check_hostname,
+                follow_redirects=self.follow_redirects,
+                retry_policy=self.retry_policy,
             ),
         )
 
@@ -459,21 +458,13 @@ class StreamableHTTPTransport(RemoteBaseTransport, ClientTransportWithAuth, Seri
     """
 
     def _get_client_transport_cm(self) -> ClientTransportContextManagerType:
-        return streamablehttp_client(
-            url=self.url,
-            headers=self._merged_headers,
-            timeout=datetime.timedelta(seconds=self.timeout),
-            sse_read_timeout=datetime.timedelta(seconds=self.sse_read_timeout),
-            # MCP 1.x is typed against httpx, while this compatibility adapter
-            # intentionally supplies httpx2 objects at runtime.
-            auth=cast(Any, self._get_auth_provider()),
-            httpx_client_factory=cast(
-                Any,
-                _HttpxClientFactory(
-                    follow_redirects=self.follow_redirects,
-                    retry_policy=self.retry_policy,
-                ),
+        return _streamable_http_transport(
+            self,
+            _HttpxClientFactory(
+                follow_redirects=self.follow_redirects,
+                retry_policy=self.retry_policy,
             ),
+            self._get_auth_provider(),
         )
 
 
@@ -517,25 +508,17 @@ class StreamableHTTPmTLSTransport(
     """
 
     def _get_client_transport_cm(self) -> ClientTransportContextManagerType:
-        return streamablehttp_client(
-            url=self.url,
-            headers=self._merged_headers,
-            timeout=datetime.timedelta(seconds=self.timeout),
-            sse_read_timeout=datetime.timedelta(seconds=self.sse_read_timeout),
-            # MCP 1.x is typed against httpx, while this compatibility adapter
-            # intentionally supplies httpx2 objects at runtime.
-            auth=cast(Any, self._get_auth_provider()),
-            httpx_client_factory=cast(
-                Any,
-                _HttpxClientFactory(
-                    key_file=self.key_file,
-                    cert_file=self.cert_file,
-                    ssl_ca_cert=self.ssl_ca_cert,
-                    check_hostname=self.check_hostname,
-                    follow_redirects=self.follow_redirects,
-                    retry_policy=self.retry_policy,
-                ),
+        return _streamable_http_transport(
+            self,
+            _HttpxClientFactory(
+                key_file=self.key_file,
+                cert_file=self.cert_file,
+                ssl_ca_cert=self.ssl_ca_cert,
+                check_hostname=self.check_hostname,
+                follow_redirects=self.follow_redirects,
+                retry_policy=self.retry_policy,
             ),
+            self._get_auth_provider(),
         )
 
 

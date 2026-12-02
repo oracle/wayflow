@@ -80,7 +80,7 @@ WayFlow
 
     .. only:: stable
 
-       To install WayFlow on Python 3.10, use the following command to install it from the package index:
+       To install WayFlow on Python 3.11, use the following command to install it from the package index:
 
        .. container:: qs-content
 
@@ -91,7 +91,7 @@ WayFlow
 
     .. only:: dev
 
-       To install WayFlow on Python 3.10, use the following command to install it from source:
+       To install WayFlow on Python 3.11, use the following command to install it from source:
 
        .. code-block:: bash
           :substitutions:

@@ -27,7 +27,8 @@ import httpx2
 from anyio import from_thread, to_thread
 from anyio.streams import memory
 from exceptiongroup import ExceptionGroup
-from mcp import ClientSession
+from mcp import Client
+from mcp.shared.exceptions import MCPError
 from typing_extensions import TypeAlias
 
 from wayflowcore._utils.singleton import Singleton
@@ -78,14 +79,16 @@ class ConnectionCompletedStatus:
     has been fully completed."""
 
 
-def _translate_mcp_connection_error(exc: BaseException) -> Optional[BaseException]:
+def _translate_mcp_connection_error(
+    exc: BaseException, *, during_negotiation: bool = False
+) -> Optional[BaseException]:
     """
     If `exc` (or any sub-exception in an ExceptionGroup) looks like an MCP connection/auth
     problem, return a friendlier exception to raise. Otherwise return None.
     """
     if isinstance(exc, ExceptionGroup):
         for sub in exc.exceptions:
-            translated = _translate_mcp_connection_error(sub)
+            translated = _translate_mcp_connection_error(sub, during_negotiation=during_negotiation)
             if translated is not None:
                 return translated
         return None
@@ -128,11 +131,20 @@ def _translate_mcp_connection_error(exc: BaseException) -> Optional[BaseExceptio
                 response=exc.response,
             )
 
+    if during_negotiation and isinstance(exc, MCPError):
+        return ConnectionError(
+            "Could not negotiate an MCP protocol with the server. "
+            "Check the endpoint URL, transport, and authentication configuration. "
+            f"MCP error {exc.code}: {exc}"
+        )
+
     return None
 
 
-def _raise_if_translatable_mcp_error(exc: BaseException) -> None:
-    translated = _translate_mcp_connection_error(exc)
+def _raise_if_translatable_mcp_error(
+    exc: BaseException, *, during_negotiation: bool = False
+) -> None:
+    translated = _translate_mcp_connection_error(exc, during_negotiation=during_negotiation)
     if translated is not None:
         raise translated from exc
 
@@ -142,7 +154,7 @@ class AsyncRuntime(metaclass=Singleton):
     This class enable wayflow executor to reuse MCP sessions, even when running sync code.
 
     When doing a first call to a MCP server, a long-lived task is created in a background
-    thread, which enables the executor to route MCP requests through the same ClientSession.
+    thread, which enables the executor to route MCP requests through the same client.
     The sessions live until the program is terminated.
 
     Upon program termination, this class automatically shuts down the background thread.
@@ -160,7 +172,7 @@ class AsyncRuntime(metaclass=Singleton):
         self._closed = False
         self._exit_stack = ExitStack()
         # sessions/handlers are stored in dict[transport_id, dict[conv_id, ...]]
-        self._client_sessions: dict[str, dict[str, ClientSession]] = {}
+        self._client_sessions: dict[str, dict[str, Client]] = {}
         self._oauth_handlers: dict[str, dict[str, "OAuthFlowHandler"]] = {}
         self._memory_streams: List[MemoryStreamTypeT] = []
         self._cancel_events: List[anyio.Event] = []
@@ -232,7 +244,7 @@ class AsyncRuntime(metaclass=Singleton):
         """This method should be called to ensure that an async method is called from the portal when in an async context."""
         return await to_thread.run_sync(lambda: self.call(async_fn, *args, **kwargs))
 
-    def get_or_create_session(self, client_transport: "ClientTransport") -> ClientSession:
+    def get_or_create_session(self, client_transport: "ClientTransport") -> Client:
         """
         If a session already exists for the currently running conversation, return it.
         Otherwise,
@@ -271,8 +283,8 @@ class AsyncRuntime(metaclass=Singleton):
         self,
         client_transport: "ClientTransport",
         conversation_id: str,
-    ) -> ClientSession:
-        """Creates a long lived MCP ClientSession in a background thread.
+    ) -> Client:
+        """Creates a long-lived MCP client in a background thread.
 
         This session is then reused between calls.
         """
@@ -286,7 +298,7 @@ class AsyncRuntime(metaclass=Singleton):
         ]()
         memory_stream = (send, recv)
         self._memory_streams.append(memory_stream)
-        requires_oauth = _bind_portal_info_if_needed(
+        oauth_handler = _bind_portal_info_if_needed(
             client_transport,
             memory_stream,
             self,
@@ -306,46 +318,39 @@ class AsyncRuntime(metaclass=Singleton):
             transport_id: str,
             conversation_id: str,
         ) -> None:
-            is_session_initialized = False
+            connected = False
             try:
-                async with client_transport._get_client_transport_cm() as transport_tuple:
-                    read_stream, write_stream = transport_tuple[0], transport_tuple[1]
-                    async with ClientSession(
-                        read_stream, write_stream, **client_transport.session_parameters.to_dict()
-                    ) as session:
-                        try:
-                            await session.initialize()
-                            is_session_initialized = True
-                        except Exception as e:
-                            raise e
-                        self._client_sessions.setdefault(transport_id, {})[
-                            conversation_id
-                        ] = session
+                async with Client(
+                    client_transport._get_client_transport_cm(),
+                    mode=client_transport._protocol_mode,
+                    # WayFlow refreshes tool definitions when resolving missing tools.
+                    cache=None,
+                    **client_transport.session_parameters.to_dict(),
+                ) as client:
+                    connected = True
+                    self._client_sessions.setdefault(transport_id, {})[conversation_id] = client
+                    if oauth_handler is not None and oauth_handler.challenge_sent:
+                        oauth_handler.signal_completion()
+                    else:
+                        await send_chan.send(ConnectionCompletedStatus())
 
-                        if not requires_oauth:
-                            await send_chan.send(ConnectionCompletedStatus())
-                        else:
-                            _signal_oauth_completion(self, transport_id, conversation_id)
-                            # ^ AuthChallengeRequestStatus.submit_result waits on
-                            # this signal to continue.
-
-                        await cancel_evt.wait()  # keep task alive until asked to stop
-            except BaseException as e:
-                if isinstance(e, ExceptionGroup) and any(
-                    isinstance(sub_exc, OAuthCancelledError) for sub_exc in e.exceptions
-                ):
-                    logger.debug(
-                        "OAuth flow cancelled for transport '%s' and conversation '%s'",
-                        transport_id,
-                        conversation_id,
-                    )
-                    return
-                elif not is_session_initialized:
-                    # Shield sending the error so it isn’t cancelled
-                    with anyio.CancelScope(shield=True):
-                        await send_chan.send(e)
-                # Re-raise to surface in logs/monitoring
-                raise e
+                    await cancel_evt.wait()
+            except* OAuthCancelledError:
+                logger.debug(
+                    "OAuth flow cancelled for transport '%s' and conversation '%s'",
+                    transport_id,
+                    conversation_id,
+                )
+            except* Exception as exc:
+                if not connected:
+                    if oauth_handler is not None and oauth_handler.challenge_sent:
+                        # The caller has already received the challenge and now waits
+                        # on the callback event rather than the startup channel.
+                        oauth_handler.signal_completion()
+                    else:
+                        with anyio.CancelScope(shield=True):
+                            await send_chan.send(exc)
+                raise
 
         # start the long-lived task
         if not self._portal:
@@ -362,7 +367,7 @@ class AsyncRuntime(metaclass=Singleton):
             return session
         elif isinstance(status, AuthChallengeRequest):
             # sent by the `OAuthFlowHandler.redirect_handler`
-            # called from the `mcp.ClientSession` context manager
+            # called from the MCP client context manager
             # upon auth flow completion, the session is then directly
             # populated in the self._client_sessions dict.
             auth_challenge = status
@@ -373,7 +378,7 @@ class AsyncRuntime(metaclass=Singleton):
             )
             raise AuthInterrupt(auth_status)
         elif isinstance(exc := status, ExceptionGroup):
-            _raise_if_translatable_mcp_error(exc)
+            _raise_if_translatable_mcp_error(exc, during_negotiation=True)
             raise exc
         elif isinstance(status, BaseException):
             raise status
@@ -511,7 +516,7 @@ def _bind_portal_info_if_needed(
     memory_stream: MemoryStreamTypeT,
     portal: AsyncRuntime,
     conversation_id: str,
-) -> bool:
+) -> "OAuthFlowHandler | None":
     """Done when creating a long-lived MCP Client Session."""
     from wayflowcore.auth.auth import OAuthConfig
     from wayflowcore.mcp._auth import OAuthFlowHandler
@@ -523,7 +528,7 @@ def _bind_portal_info_if_needed(
         isinstance(client_transport, RemoteBaseTransport)
         and isinstance(client_transport.auth, OAuthConfig)
     ):
-        return False
+        return None
 
     oauth_config = client_transport.auth
 
@@ -551,19 +556,4 @@ def _bind_portal_info_if_needed(
 
     # register handler
     portal._oauth_handlers.setdefault(transport_id, {})[conversation_id] = handler
-    return True
-
-
-def _signal_oauth_completion(
-    portal: AsyncRuntime,
-    transport_id: str,
-    conversation_id: str,
-) -> None:
-    handler = portal._oauth_handlers.get(transport_id, {}).get(conversation_id)
-    if handler is None or handler.oauth_flow_completed_event is None:
-        raise ValueError(
-            f"No OAuth flow handler is registered for transport '{transport_id}' "
-            f"and conversation {conversation_id}."
-        )
-
-    handler.oauth_flow_completed_event.set()
+    return handler
