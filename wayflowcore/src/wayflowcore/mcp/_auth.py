@@ -26,52 +26,24 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 #
-# This file uses code from the MCP package with the following modifications:
-# From https://github.com/modelcontextprotocol/python-sdk/blob/65b36de4eb930a471a5eeeddf078dc8b240a90f2/src/mcp/client/auth/oauth2.py
-# - The method `_handle_token_response` is copied to use our modified `handle_token_response_scopes` function.
-# - The method `async_auth_flow` is modified to support pausing the OAuth flow to wait for user-provided
-#   auth code/state information, as well as to signal OAuth flow cancellation upon failure.
-#
-# From https://github.com/modelcontextprotocol/python-sdk/blob/65b36de4eb930a471a5eeeddf078dc8b240a90f2/src/mcp/client/auth/utils.py
-# - The function `handle_token_response_scopes` is modified to add query parsing for MCP servers returning
-#   a query string instead of a JSON response for the token exchange phase of the OAuth flow.
-
-
 import logging
 import ssl
-from collections.abc import AsyncGenerator
-from typing import Optional, TypeAlias, cast
+from typing import Optional
 from urllib.parse import parse_qs, parse_qsl, urlparse
 
 import anyio
-import httpx
 import httpx2
-from exceptiongroup import ExceptionGroup
-from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthTokenError, TokenStorage
-from mcp.client.auth.utils import (
-    build_oauth_authorization_server_metadata_discovery_urls,
-    build_protected_resource_metadata_discovery_urls,
-    create_client_info_from_metadata_url,
-    create_client_registration_request,
-    create_oauth_metadata_request,
-    extract_field_from_www_auth,
-    extract_resource_metadata_from_www_auth,
-    extract_scope_from_www_auth,
-    get_client_metadata_scopes,
-    handle_auth_metadata_response,
-    handle_protected_resource_response,
-    handle_registration_response,
-    should_use_client_metadata_url,
+from mcp.client.auth import (
+    AuthorizationCodeResult,
+    OAuthClientProvider,
+    OAuthFlowError,
+    TokenStorage,
 )
-from mcp.client.streamable_http import MCP_PROTOCOL_VERSION
+from mcp.client.auth.utils import issuers_match
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
-from pydantic import ValidationError
 
 from wayflowcore.auth.auth import AuthChallengeRequest, AuthChallengeResult, OAuthConfig
 from wayflowcore.mcp._session_persistence import AsyncRuntime, MemoryStreamTypeT
-
-AuthCodeT: TypeAlias = str
-AuthStateT: TypeAlias = str
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +84,7 @@ class InMemoryTokenStorage(TokenStorage):
 HANDLER_NOT_INIT_MSG = "OAuth flow handler not bound to portal or event not initialized."
 
 
-# MCP 1.x and WayFlow use distinct httpx classes here. The handler converts
-# requests at the boundary and deliberately implements both auth interfaces.
-class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
+class OAuthFlowHandler(OAuthClientProvider):
     """Handles OAuth flow for to enable connection to MCP servers protected by OAuth."""
 
     def __init__(
@@ -124,6 +94,7 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
     ) -> None:
         # MCP runtime state
         self._send_chan = None
+        self.challenge_sent = False
         self._portal: Optional[AsyncRuntime] = None
         self.callbackresult_submitted_event: Optional[anyio.Event] = None
         self.oauth_flow_completed_event: Optional[anyio.Event] = None
@@ -186,40 +157,26 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
             )
 
         super().__init__(
-            server_url=server_base_url,
+            server_url=mcp_url,
             client_metadata=client_metadata,
             storage=token_storage,
             redirect_handler=self.redirect_handler,
             callback_handler=self.callback_handler,
+            client_metadata_url=client_metadata_url,
         )
 
-        self.context.client_info = client_info  # sets pre-registered client info
-        if oauth_config.issuer:
-            self.context.auth_server_url = oauth_config.issuer
+        self.context.client_info = client_info
+        self._configured_issuer = oauth_config.issuer
+        self.context.auth_server_url = self._configured_issuer
+        self._initialized = True
 
-        self._initialized = True  # important otherwise client info is reset.
-
-    @staticmethod
-    def _to_httpx2_request(request: httpx.Request | httpx2.Request) -> httpx2.Request:
-        """Convert requests created by MCP 1.x to requests accepted by httpx2."""
-        if isinstance(request, httpx2.Request):
-            return request
-        return httpx2.Request(
-            request.method,
-            str(request.url),
-            headers=request.headers,
-            content=request.content,
-            extensions=request.extensions,
-        )
-
-    @staticmethod
-    def _to_mcp_response(response: httpx2.Response) -> httpx.Response:
-        """Pass an httpx2 response to MCP's HTTP response readers."""
-        return cast(httpx.Response, response)
-
-    def _add_httpx2_auth_header(self, request: httpx2.Request) -> None:
-        """Use MCP's header logic on an httpx2 request."""
-        self._add_auth_header(cast(httpx.Request, request))
+    def _select_authorization_server(self, advertised: list[str]) -> str:
+        if self._configured_issuer is None:
+            return super()._select_authorization_server(advertised)
+        for issuer in advertised:
+            if issuers_match(issuer, self._configured_issuer):
+                return issuer
+        raise OAuthFlowError("The MCP server did not advertise the configured OAuth issuer.")
 
     @property
     def portal(self) -> AsyncRuntime:
@@ -329,9 +286,10 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
             authorization_url=authorization_url,
             _conversation_id=self._conversation_id,
         )
+        self.challenge_sent = True
         await self._send_chan.send(auth_challenge)
 
-    async def callback_handler(self) -> tuple[AuthCodeT, AuthStateT | None]:
+    async def callback_handler(self) -> AuthorizationCodeResult:
         logger.debug(
             "Calling OAuth callback handler for transport id '%s', conversation id '%s'",
             self._transport_id,
@@ -356,6 +314,7 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
             result.code = cb_res.code
             result.state = cb_res.state
             result.error = cb_res.error
+            result.iss = cb_res.iss
             result_ready.set()
 
         async with anyio.create_task_group() as tg:
@@ -365,7 +324,11 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
                     await result_ready.wait()
                     if result.error:
                         raise result.error
-                    return result.code, result.state  # type: ignore
+                    if not result.code:
+                        raise OAuthFlowError("No authorization code received.")
+                    return AuthorizationCodeResult(
+                        code=result.code, state=result.state, iss=result.iss
+                    )
             except TimeoutError as e:
                 raise TimeoutError(
                     f"OAuth callback timed out after {self.callback_timeout_seconds} seconds"
@@ -376,216 +339,21 @@ class OAuthFlowHandler(OAuthClientProvider, httpx2.Auth):  # type: ignore[misc]
 
         raise RuntimeError("OAuth callback handler could not be completed")
 
-    async def _handle_token_response(  # type: ignore[override]
-        self, response: httpx2.Response
-    ) -> None:
-        """Handle token exchange response."""
-        # Method extracted from mcp sdk to use modified `handle_token_response_scopes` function
-        if response.status_code != 200:
+    async def _handle_token_response(self, response: httpx2.Response) -> None:
+        # Some OAuth servers return form-encoded token exchanges.
+        if response.status_code in (200, 201):
             body = await response.aread()
-            body_text = body.decode("utf-8")
-            raise OAuthTokenError(f"Token exchange failed ({response.status_code}): {body_text}")
+            if not body.lstrip().startswith(b"{"):
+                fields = dict(
+                    parse_qsl(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+                )
+                if "access_token" in fields:
+                    response = httpx2.Response(response.status_code, json=fields)
+        await super()._handle_token_response(response)
 
-        # Parse and validate response with scope validation
-        token_response = await handle_token_response_scopes(response)
-
-        # Store tokens in context
-        self.context.current_tokens = token_response
-        self.context.update_token_expiry(token_response)
-        await self.context.storage.set_tokens(token_response)
-
-    async def async_auth_flow(  # type: ignore[override]
-        self, request: httpx2.Request  # type: ignore[override]
-    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
-        """HTTPX2 auth flow integration."""
-        async with self.context.lock:
-            if not self._initialized:
-                await self._initialize()
-
-            # Capture protocol version from request headers
-            self.context.protocol_version = request.headers.get(MCP_PROTOCOL_VERSION)
-
-            if not self.context.is_token_valid() and self.context.can_refresh_token():
-                # Try to refresh token
-                refresh_request = self._to_httpx2_request(await self._refresh_token())
-                refresh_response = yield refresh_request
-
-                if not await self._handle_refresh_response(self._to_mcp_response(refresh_response)):
-                    # Refresh failed, need full re-authentication
-                    self._initialized = False
-
-            if self.context.is_token_valid():
-                self._add_httpx2_auth_header(request)
-
-            # need to add something when failing to
-            try:
-                response = yield request
-            except GeneratorExit as e:
-                raise ValueError("Error when sending first request. Maybe due to VPN.")
-
-            if response.status_code == 401:
-                # Perform full OAuth flow
-                try:
-                    # OAuth flow must be inline due to generator constraints
-                    www_auth_resource_metadata_url = extract_resource_metadata_from_www_auth(
-                        self._to_mcp_response(response)
-                    )
-                    # Step 1: Discover protected resource metadata (SEP-985 with fallback support)
-                    prm_discovery_urls = build_protected_resource_metadata_discovery_urls(
-                        www_auth_resource_metadata_url, self.context.server_url
-                    )
-
-                    for url in prm_discovery_urls:  # pragma: no branch
-                        discovery_request = create_oauth_metadata_request(url)
-
-                        discovery_response = yield self._to_httpx2_request(
-                            discovery_request
-                        )  # sending request
-
-                        prm = await handle_protected_resource_response(
-                            self._to_mcp_response(discovery_response)
-                        )
-                        if prm:
-                            self.context.protected_resource_metadata = prm
-
-                            if len(prm.authorization_servers) == 0:
-                                raise ValueError(
-                                    "Error in Protected resource metadata discovery: no authorization server found."
-                                )
-
-                            self.context.auth_server_url = str(prm.authorization_servers[0])
-                            break
-                        else:
-                            logger.debug(f"Protected resource metadata discovery failed: {url}")
-
-                    asm_discovery_urls = build_oauth_authorization_server_metadata_discovery_urls(
-                        self.context.auth_server_url, self.context.server_url
-                    )
-
-                    # Step 2: Discover OAuth Authorization Server Metadata (OASM) (with fallback for legacy servers)
-                    for url in asm_discovery_urls:
-                        oauth_metadata_request = create_oauth_metadata_request(url)
-                        oauth_metadata_response = yield self._to_httpx2_request(
-                            oauth_metadata_request
-                        )
-
-                        ok, asm = await handle_auth_metadata_response(
-                            self._to_mcp_response(oauth_metadata_response)
-                        )
-                        if not ok:
-                            break
-                        if ok and asm:
-                            self.context.oauth_metadata = asm
-                            break
-                        else:
-                            logger.debug(f"OAuth metadata discovery failed: {url}")
-
-                    # Step 3: Apply scope selection strategy
-                    self.context.client_metadata.scope = get_client_metadata_scopes(
-                        extract_scope_from_www_auth(self._to_mcp_response(response)),
-                        self.context.protected_resource_metadata,
-                        self.context.oauth_metadata,
-                    )
-
-                    # Step 4: Register client or use URL-based client ID (CIMD)
-                    if not self.context.client_info:
-                        if should_use_client_metadata_url(
-                            self.context.oauth_metadata, self.context.client_metadata_url
-                        ):
-                            # Use URL-based client ID (CIMD)
-                            logger.debug(
-                                f"Using URL-based client ID (CIMD): {self.context.client_metadata_url}"
-                            )
-                            client_information = create_client_info_from_metadata_url(
-                                self.context.client_metadata_url,  # type: ignore[arg-type]
-                                redirect_uris=self.context.client_metadata.redirect_uris,
-                            )
-                            self.context.client_info = client_information
-                            await self.context.storage.set_client_info(client_information)
-                        else:
-                            # Fallback to Dynamic Client Registration
-                            registration_request = create_client_registration_request(
-                                self.context.oauth_metadata,
-                                self.context.client_metadata,
-                                self.context.get_authorization_base_url(self.context.server_url),
-                            )
-                            registration_response = yield self._to_httpx2_request(
-                                registration_request
-                            )
-                            client_information = await handle_registration_response(
-                                self._to_mcp_response(registration_response)
-                            )
-                            self.context.client_info = client_information
-                            await self.context.storage.set_client_info(client_information)
-
-                    # Step 5: continued after lock release below
-                except Exception:
-                    self._signal_oauth_completion_with_error()
-                    raise
-
-        # modified section - requires releasing lock
-        if response.status_code == 401:
-            try:
-                # Step 5.a: Perform authorization
-                auth_code, code_verifier = await self._perform_authorization_code_grant()
-            except ExceptionGroup as e:
-                if any(isinstance(sub_exc, OAuthCancelledError) for sub_exc in e.exceptions):
-                    raise e  # raise the error to catch it in the session runner
-                else:
-                    self._signal_oauth_completion_with_error()
-                    raise
-            except Exception:
-                self._signal_oauth_completion_with_error()
-                raise
-
-        # finishing exchange when status code was 401
-        async with self.context.lock:
-            if response.status_code == 401:
-                try:
-                    # Step 5.b: Complete token exchange
-                    token_request = await self._exchange_token_authorization_code(
-                        auth_code, code_verifier
-                    )
-                    token_response = yield self._to_httpx2_request(token_request)
-                    # ^ modification from https://github.com/modelcontextprotocol/python-sdk/blob/d3133ae6ce7333a501e38046aff4275c44326f90/src/mcp/client/auth/oauth2.py#L583C50-L583C79
-                    # broken self._perform_authorization() into its 2 calls
-                    await self._handle_token_response(token_response)
-                except Exception:
-                    self._signal_oauth_completion_with_error()
-                    raise
-
-                # Retry with new tokens
-                self._add_httpx2_auth_header(request)
-                yield request
-            elif response.status_code == 403:
-                # Step 1: Extract error field from WWW-Authenticate header
-                error = extract_field_from_www_auth(self._to_mcp_response(response), "error")
-
-                # Step 2: Check if we need to step-up authorization
-                if error == "insufficient_scope":  # pragma: no branch
-                    try:
-                        # Step 2a: Update the required scopes
-                        self.context.client_metadata.scope = get_client_metadata_scopes(
-                            extract_scope_from_www_auth(self._to_mcp_response(response)),
-                            self.context.protected_resource_metadata,
-                        )
-
-                        # Step 2b: Perform (re-)authorization and token exchange
-                        token_request = await self._perform_authorization()
-                        token_response = yield self._to_httpx2_request(token_request)
-                        await self._handle_token_response(token_response)
-                    except Exception:
-                        self._signal_oauth_completion_with_error()
-                        raise
-
-                # Retry with new tokens
-                self._add_httpx2_auth_header(request)
-                yield request
-
-    def _signal_oauth_completion_with_error(self) -> None:
-        logger.exception("OAuth flow error")
+    def signal_completion(self) -> None:
         if self.oauth_flow_completed_event is None:
-            raise RuntimeError("OAuth flow handler not bound to portal or event not initialized")
+            raise RuntimeError(HANDLER_NOT_INIT_MSG)
         self.oauth_flow_completed_event.set()
 
 
@@ -612,17 +380,3 @@ def headless_auth_flow_handler(
         return auth_code, state
     else:
         raise RuntimeError(f"Authorization failed: {response.status_code}")
-
-
-async def handle_token_response_scopes(response: httpx2.Response) -> OAuthToken:
-    """Parse and validate token response with optional scope validation."""
-    try:
-        content = await response.aread()
-        try:
-            return OAuthToken.model_validate_json(content)
-        except ValidationError:
-            # fallback (fix for some MCP servers): try with query parsing
-            parsed_content = parse_qsl(content.decode("utf-8"), keep_blank_values=True)
-            return OAuthToken.model_validate(parsed_content)
-    except ValidationError as e:
-        raise OAuthTokenError(f"Invalid token response: {e}")

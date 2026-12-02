@@ -8,16 +8,17 @@ import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable, Dict, Generator, List, Tuple, cast
 from unittest.mock import Mock, patch
 
 import anyio
-import httpx
 import httpx2
 import pytest
 from anyio import to_thread
-from mcp import ClientSession
+from mcp import Client
 from mcp import types as mcp_types
+from mcp.shared.exceptions import MCPError
 
 from wayflowcore import Agent, Flow
 from wayflowcore.auth import AuthChallengeResult
@@ -246,12 +247,12 @@ def _make_mcp_tool_signature(name: str) -> mcp_types.Tool:
     return mcp_types.Tool(
         name=name,
         description=f"{name} description",
-        inputSchema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {}},
     )
 
 
 class _ListToolsSession:
-    """Test double for ClientSession.list_tools with per-attempt tool snapshots.
+    """Test double for Client.list_tools with per-attempt tool snapshots.
 
     This models an MCP server that can return a partial tool list on early calls
     and a different tool set after retries.
@@ -273,7 +274,7 @@ class _ListToolsSession:
 
 
 class _CallToolSession:
-    """Test double for ClientSession.call_tool with per-attempt outcomes."""
+    """Test double for Client.call_tool with per-attempt outcomes."""
 
     def __init__(self, outcomes_by_attempt: List[Any]) -> None:
         self.outcomes_by_attempt = outcomes_by_attempt
@@ -333,7 +334,7 @@ async def test_mcp_tool_list_resolution_retry_recovers_missing_expected_tool(wit
 
     with authless_mcp_enabled():
         tools = await get_server_tools_from_mcp_server(
-            cast(ClientSession, session),
+            cast(Client, session),
             {"a_tool": None},
             SSETransport(url="anything"),
             retry_policy,
@@ -358,7 +359,7 @@ async def test_mcp_tool_list_resolution_retry_exhaustion_has_missing_tool_metada
 
     with pytest.raises(NoSuchToolFoundOnMCPServerError) as exc_info:
         await get_server_tools_from_mcp_server(
-            cast(ClientSession, session),
+            cast(Client, session),
             {"a_tool": None},
             SSETransport(url="anything"),
             retry_policy,
@@ -383,7 +384,7 @@ async def test_mcp_tool_list_resolution_does_not_retry_without_expected_tools(wi
 
     with authless_mcp_enabled():
         tools = await get_server_tools_from_mcp_server(
-            cast(ClientSession, session),
+            cast(Client, session),
             {},
             SSETransport(url="anything"),
             retry_policy,
@@ -395,10 +396,18 @@ async def test_mcp_tool_list_resolution_does_not_retry_without_expected_tools(wi
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(_make_http_status_error(404), id="http"),
+        pytest.param(MCPError(code=mcp_types.METHOD_NOT_FOUND, message="Not Found"), id="json-rpc"),
+    ],
+)
 async def test_mcp_tool_call_retry_recovers_from_transient_404(
     monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
 ) -> None:
-    session = _CallToolSession([_make_http_status_error(404), "tool result"])
+    session = _CallToolSession([error, "tool result"])
     retry_policy = RetryPolicy(
         max_attempts=1,
         initial_retry_delay=0.001,
@@ -520,7 +529,7 @@ def test_direct_mcp_tool_passes_retry_policy(
             return anyio.run(async_fn, *args, **kwargs)
 
     async def fake_get_tool_on_server(
-        session: ClientSession,
+        session: Client,
         name: str,
         client_transport: ClientTransport,
         received_retry_policy: RetryPolicy | None = None,
@@ -653,39 +662,29 @@ def test_sse_transport_uses_tls_verification_by_default(monkeypatch):
     assert captured_factory["value"].verify is True
 
 
-def test_mcp_http_client_factory_converts_mcp_timeout() -> None:
-    """MCP 1.x timeout objects must be converted before reaching httpcore2."""
-    from wayflowcore.mcp.clienttransport import _HttpxClientFactory
-
-    client = _HttpxClientFactory()(timeout=httpx.Timeout(5.0, read=60.0))
-    try:
-        assert isinstance(client.timeout, httpx2.Timeout)
-        assert client.timeout.as_dict() == {
-            "connect": 5.0,
-            "read": 60.0,
-            "write": 5.0,
-            "pool": 5.0,
-        }
-    finally:
-        anyio.run(client.aclose)
-
-
-def test_streamablehttp_transport_uses_tls_verification_by_default(monkeypatch):
-    captured_factory = {}
-
-    def fake_streamablehttp_client(*args, **kwargs):
-        captured_factory["value"] = kwargs["httpx_client_factory"]
-        return object()
+@pytest.mark.anyio
+async def test_streamablehttp_transport_configures_http_client(monkeypatch):
+    @asynccontextmanager
+    async def fake_streamable_http_client(url, *, http_client):
+        assert url == "https://server/mcp"
+        assert http_client.headers["X-Test"] == "value"
+        assert http_client.timeout == httpx2.Timeout(5.0, read=60.0)
+        assert http_client.max_redirects == 0
+        yield ()
 
     monkeypatch.setattr(
-        "wayflowcore.mcp.clienttransport.streamablehttp_client",
-        fake_streamablehttp_client,
+        "wayflowcore.mcp.clienttransport.streamable_http_client",
+        fake_streamable_http_client,
     )
-
-    transport = StreamableHTTPTransport(url="https://server/mcp")
-    transport._get_client_transport_cm()
-
-    assert captured_factory["value"].verify is True
+    transport = StreamableHTTPTransport(
+        url="https://server/mcp",
+        headers={"X-Test": "value"},
+        timeout=5.0,
+        sse_read_timeout=60.0,
+        follow_redirects=False,
+    )
+    async with transport._get_client_transport_cm():
+        pass
 
 
 def test_mcp_toolbox_properly_filters_tools(sse_client_transport, with_mcp_enabled):
@@ -873,7 +872,7 @@ async def test_mcp_toolboxes_from_different_servers_do_not_conflict_in_same_agen
         # We call this method to actively retrieve tools from the lazy toolboxes
         all_agent_tools = await AgentConversationExecutor._collect_tools(config=agent, curr_iter=0)
     # 17 from toolbox 1, 2 from toolbox 2
-    assert len(all_agent_tools) == 18 + 2
+    assert len(all_agent_tools) == 18 + 3
     # Ensure that one tool from the first toolbox and one from the second are in the list
     tool_names = set(tool.name for tool in all_agent_tools)
     assert all(tool_name in tool_names for tool_name in ["fooza_tool", "alt_mul_tool"])
@@ -1523,24 +1522,6 @@ def streaming_mcp_tool(sse_client_transport, with_mcp_enabled) -> MCPTool:
     )
 
 
-@pytest.fixture
-def streaming_mcp_tool_using_ctx_var(sse_client_transport, with_mcp_enabled) -> MCPTool:
-    return MCPTool(
-        name="streaming_tool_with_ctx",
-        description="description",
-        client_transport=sse_client_transport,
-    )
-
-
-@pytest.fixture
-def streaming_mcp_tool_tuple(sse_client_transport, with_mcp_enabled) -> MCPTool:
-    return MCPTool(
-        name="streaming_tool_tuple",
-        description="description",
-        client_transport=sse_client_transport,
-    )
-
-
 SENTENCE_TOOL_CHUNKS = [
     "This is the sentence N°0",
     "This is the sentence N°1",
@@ -1554,11 +1535,14 @@ TUPLE_TOOL_RESULT = {"int_output": 5, "str_output": ". ".join(SENTENCE_TOOL_CHUN
 
 
 @pytest.mark.parametrize(
+    "transport_fixture", ["sse_client_transport", "streamablehttp_client_transport"]
+)
+@pytest.mark.parametrize(
     "mcp_tool_name,expected_chunks,expected_outputs",
     [
-        ("streaming_mcp_tool", SENTENCE_TOOL_CHUNKS, SENTENCE_TOOL_RESULT),
-        ("streaming_mcp_tool_using_ctx_var", SENTENCE_TOOL_CHUNKS, SENTENCE_TOOL_RESULT),
-        ("streaming_mcp_tool_tuple", TUPLE_TOOL_CHUNKS, TUPLE_TOOL_RESULT),
+        ("streaming_tool", SENTENCE_TOOL_CHUNKS, SENTENCE_TOOL_RESULT),
+        ("streaming_tool_with_ctx", SENTENCE_TOOL_CHUNKS, SENTENCE_TOOL_RESULT),
+        ("streaming_tool_tuple", TUPLE_TOOL_CHUNKS, TUPLE_TOOL_RESULT),
     ],
 )
 def test_streaming_mcp_tool_streams_correctly(
@@ -1566,6 +1550,8 @@ def test_streaming_mcp_tool_streams_correctly(
     expected_chunks: list[Any],
     expected_outputs: Any,
     request: pytest.FixtureRequest,
+    transport_fixture: str,
+    with_mcp_enabled,
 ):
     """
     Measuring over 20 attempts,
@@ -1576,7 +1562,11 @@ def test_streaming_mcp_tool_streams_correctly(
     MAX_DELTA = 0.5
     listener = MCPToolStreamingListener()
 
-    mcp_tool = request.getfixturevalue(mcp_tool_name)
+    mcp_tool = MCPTool(
+        name=mcp_tool_name,
+        description="description",
+        client_transport=request.getfixturevalue(transport_fixture),
+    )
     step = ToolExecutionStep(tool=mcp_tool)
 
     start = time.time()
@@ -1709,8 +1699,8 @@ def test_oauth_raises_when_using_incorrect_transport(
     _run_mcp_oauth_connection_and_catch_error(
         client_transport,
         llm,
-        exception=httpx2.HTTPStatusError,
-        match="Successfully reached the MCP server but failed when establishing the connection",
+        exception=ConnectionError,
+        match="Could not negotiate an MCP protocol with the server",
     )
 
 
@@ -1736,11 +1726,14 @@ def test_oauth_skips_tool_verification_when_oauth_is_required_for_agent_tools(
 
 
 @pytest.fixture
-def tool_requiring_oauth(sse_mcp_server_oauth, oauth_callback_port, with_mcp_enabled) -> MCPTool:
+def tool_requiring_oauth(request, oauth_callback_port, with_mcp_enabled) -> MCPTool:
     auth = MCPOAuthConfigFactory.with_dynamic_discovery(
         redirect_uri=f"http://localhost:{oauth_callback_port}/callback",
     )
-    client_transport = SSETransport(url=sse_mcp_server_oauth, auth=auth)
+    transport_class, server_fixture = getattr(
+        request, "param", (SSETransport, "sse_mcp_server_oauth")
+    )
+    client_transport = transport_class(url=request.getfixturevalue(server_fixture), auth=auth)
     return MCPTool(
         name="generate_random_string",
         description="1234567",
@@ -1765,6 +1758,15 @@ def flow_with_oauth(tool_requiring_oauth) -> Flow:
     return Flow.from_steps([ToolExecutionStep(name="mcp_tool", tool=tool_requiring_oauth)])
 
 
+@pytest.mark.parametrize(
+    "tool_requiring_oauth",
+    [
+        (SSETransport, "sse_mcp_server_oauth"),
+        (StreamableHTTPTransport, "streamablehttp_mcp_server_oauth"),
+    ],
+    ids=["legacy-sse", "streamable-http"],
+    indirect=True,
+)
 def test_oauth_works_on_flow_with_mcp_tool(flow_with_oauth: Flow, monkeypatch):
     post_request_bodies: List[bytes] = []
     original_client_init = httpx2.AsyncClient.__init__

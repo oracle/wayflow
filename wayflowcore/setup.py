@@ -40,7 +40,6 @@ setup(
         "Natural Language :: English",
         "Intended Audience :: Science/Research",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
@@ -50,11 +49,11 @@ setup(
     keywords="NLP, text generation, code generation, LLM, Assistant, Tool, Agent",
     package_dir={"": "src"},
     packages=find_packages("src"),
-    python_requires=">=3.10,<3.15",
+    python_requires=">=3.11,<3.15",
     install_requires=[
         # 3rd party dependencies (imported in code)
         "pyagentspec>=26.3.0",
-        "httpx2>=2.0.0,<3.0.0",
+        "httpx2>=2.10.0,<3.0.0",
         "numpy>=1.24.3,<3.0.0",
         "pandas>=2.0.3,<3.0.0",
         "jinja2>=3.1.6,<4.0.0",
@@ -63,8 +62,7 @@ setup(
         "json_repair>=0.60.1,<0.70.0",  # Versions <0.60.1 were affected; 0.60.1 is the fixed version.
         "PyYAML>=5.4,<7.0.0",
         "pydantic>=2.7.4,<3.0.0",
-        # CVE patching.
-        "mcp>=1.30.0,<2",
+        "mcp>=2.3.0,<3",
         "anyio>=4.14.2,<5.0.0",
         "typing_extensions>=4.12.2",
         "exceptiongroup>=1.0.2",
@@ -78,14 +76,12 @@ setup(
         # 4rth party dependencies version bounds, for CVE patching
         "annotated-types>=0.6.0",
         "certifi>=2025.4.26",
-        "httpcore>=1.0.9",  # Required by MCP 1.x.
         "idna>=3.7",
         "multidict>=6.9.1",  # CVE-2026-104874 is fixed by 6.9.1.
         "pydantic_core>=2.33.0",  # warning but no vulnerabilities
         "PyJWT>=2.15.1,<3.0.0",  # Known CVE findings are fixed by 2.15.1.
         "aiohttp>=3.14.3,<4.0.0",  # Versions <3.14.3 included affected releases; 3.14.3 is required.
-        # `mcp` 1.x's FastMCP.Settings emits IncompleteFieldDefinitionWarning with pydantic-settings 2.15.0.
-        "pydantic-settings>=2.14.2,<2.15.0",
+        "pydantic-settings>=2.14.2",
         "python-multipart>=0.0.31,<1.0.0",  # Known CVE findings are fixed by 0.0.31.
         "starlette>=1.3.1,<2.0.0",  # Known CVE findings are fixed by 1.3.1.
         "cryptography>=50.0.0,<60.0.0",  # Known CVE findings are fixed by 50.0.0.

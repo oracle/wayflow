@@ -8,7 +8,7 @@ from dataclasses import InitVar, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from anyio import to_thread
-from mcp import ClientSession
+from mcp import Client
 
 from wayflowcore._metadata import MetadataType
 from wayflowcore.component import DataclassComponent
@@ -265,7 +265,7 @@ class MCPToolBox(ToolBox, DataclassComponent):
         if _validate_mcp_client_transport:
             _validate_auth(self.client_transport)
 
-    async def _get_tools_async_impl(self, session: ClientSession) -> Sequence[ServerTool]:
+    async def _get_tools_async_impl(self, session: Client) -> Sequence[ServerTool]:
         expected_signatures_by_name: Dict[str, Optional[Tool]] = {}
         for tool_ in self.tool_filter or []:
             if isinstance(tool_, str):  # tool_ is a tool name

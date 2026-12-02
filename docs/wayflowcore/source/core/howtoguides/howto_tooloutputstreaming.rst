@@ -98,10 +98,10 @@ Here is an example using the official MCP SDK:
 
    import anyio
    from typing import AsyncGenerator
-   from mcp.server.fastmcp import FastMCP
+   from mcp.server import MCPServer
    from wayflowcore.mcp.mcphelpers import mcp_streaming_tool
 
-   server = FastMCP(
+   server = MCPServer(
        name="Example MCP Server",
        instructions="A MCP Server.",
    )

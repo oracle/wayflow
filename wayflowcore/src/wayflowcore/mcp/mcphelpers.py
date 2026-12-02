@@ -31,12 +31,10 @@ from typing import (
 )
 
 from exceptiongroup import ExceptionGroup
-from mcp import ClientSession
+from mcp import Client
 from mcp import types as types
-from mcp.server.fastmcp import Context
-from mcp.server.session import ServerSessionT
-from mcp.shared.context import LifespanContextT, RequestT
-from mcp.shared.exceptions import McpError
+from mcp.server.mcpserver import Context
+from mcp.shared.exceptions import MCPError
 
 from wayflowcore.events.event import ToolExecutionStreamingChunkReceivedEvent
 from wayflowcore.events.eventlistener import record_event
@@ -195,7 +193,7 @@ def _extract_text_content_from_tool_result(result: types.CallToolResult) -> str:
             resource = content.resource
             content_as_json = {
                 "uri": str(resource.uri),
-                "mimeType": resource.mimeType,
+                "mimeType": resource.mime_type,
                 "text": resource.text,
             }
             text_content += json.dumps(content_as_json)
@@ -209,7 +207,7 @@ def _extract_text_content_from_tool_result(result: types.CallToolResult) -> str:
 def _try_handle_structured_content_from_tool_result(
     result: types.CallToolResult, output_descriptors: List[Property]
 ) -> Optional[Any]:
-    structured_output = result.structuredContent
+    structured_output = result.structured_content
     if structured_output is None:
         return None
 
@@ -314,7 +312,7 @@ async def _mcp_progress_handler(progress: float, total: float | None, message: s
 
 
 async def _invoke_mcp_tool_call_async(
-    session: ClientSession,
+    session: Client,
     tool_name: str,
     tool_args: Dict[str, Any],
     output_descriptors: List[Property],
@@ -348,10 +346,13 @@ async def _invoke_mcp_tool_call_async(
 def _is_missing_mcp_tool_error(exc: BaseException) -> bool:
     """Return whether an MCP error means the requested tool is temporarily missing."""
 
-    if not isinstance(exc, McpError):
+    if not isinstance(exc, MCPError):
         return False
 
     message = exc.error.message.lower()
+    if exc.code == types.METHOD_NOT_FOUND and message == "not found":
+        # SDK v2 surfaces HTTP 404 on a sessionless endpoint as a JSON-RPC error.
+        return True
     return "tool" in message and (
         "not found" in message or "unknown" in message or "does not exist" in message
     )
@@ -391,7 +392,7 @@ def _classify_mcp_tool_call_for_retry(exc: Exception, policy: RetryPolicy) -> Re
     return None
 
 
-async def _get_server_signatures_from_mcp_server(session: ClientSession) -> types.ListToolsResult:
+async def _get_server_signatures_from_mcp_server(session: Client) -> types.ListToolsResult:
     """Fetch the raw MCP tool list from the server with connection errors normalized."""
 
     with _catch_and_raise_mcp_connection_errors():
@@ -441,7 +442,7 @@ def _raise_if_expected_tools_missing(
 
 
 async def _get_validated_server_signatures_from_mcp_server(
-    session: ClientSession,
+    session: Client,
     expected_signatures_by_name: Dict[str, Optional[Tool]],
     attempts: Optional[int],
 ) -> types.ListToolsResult:
@@ -457,7 +458,7 @@ async def _get_validated_server_signatures_from_mcp_server(
 
 
 async def _get_validated_server_signatures_with_retry(
-    session: ClientSession,
+    session: Client,
     expected_signatures_by_name: Dict[str, Optional[Tool]],
     retry_policy: Optional[RetryPolicy],
 ) -> types.ListToolsResult:
@@ -548,7 +549,7 @@ def _try_convert_mcp_output_schema_to_properties(
 
 
 async def get_server_tools_from_mcp_server(
-    session: ClientSession,
+    session: Client,
     expected_signatures_by_name: Dict[str, Optional[Tool]],
     client_transport: ClientTransport,
     retry_policy: Optional[RetryPolicy] = None,
@@ -573,10 +574,10 @@ async def get_server_tools_from_mcp_server(
 
         remote_input_descriptors = [
             Property.from_json_schema(json_property, name=input_name)
-            for input_name, json_property in exposed_tool.inputSchema["properties"].items()
+            for input_name, json_property in exposed_tool.input_schema["properties"].items()
         ]
         remote_output_descriptors = _try_convert_mcp_output_schema_to_properties(
-            exposed_tool.outputSchema,
+            exposed_tool.output_schema,
             tool_title=(exposed_tool.title or exposed_tool.name) + "Output",
         )
         remote_description = exposed_tool.description or ""
@@ -637,7 +638,7 @@ async def get_server_tools_from_mcp_server(
 
 
 async def _get_tool_on_server(
-    session: ClientSession,
+    session: Client,
     name: str,
     client_transport: ClientTransport,
     retry_policy: Optional[RetryPolicy] = None,
@@ -687,9 +688,7 @@ def _extract_async_generator_inner_return_type(func: Callable[..., Any]) -> Any:
     return Any
 
 
-async def _stream_tool_output_chunk(
-    ctx: Context[ServerSessionT, LifespanContextT, RequestT], progress: int, payload: Any
-) -> None:
+async def _stream_tool_output_chunk(ctx: "ContextType", progress: int, payload: Any) -> None:
     message: MCPProgressMessage = {"type": "tool/stream", "content": payload}
     msg_str = json.dumps(message, default=str)
     await ctx.report_progress(progress, message=msg_str)
@@ -746,9 +745,9 @@ def mcp_streaming_tool(
 
     >>> import anyio
     >>> from typing import AsyncGenerator
-    >>> from mcp.server.fastmcp import FastMCP
+    >>> from mcp.server import MCPServer
     >>> from wayflowcore.mcp.mcphelpers import mcp_streaming_tool
-    >>> server = FastMCP(
+    >>> server = MCPServer(
     ...     name="Example MCP Server",
     ...     instructions="A MCP Server.",
     ... )
@@ -778,9 +777,7 @@ def mcp_streaming_tool(
     has_kwargs_parameter = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in callable_parameters)
 
     @wraps(func)
-    async def wrapped(
-        ctx: Context[ServerSessionT, LifespanContextT, RequestT], *args: Any, **kwargs: Any
-    ) -> Any:
+    async def wrapped(ctx: "ContextType", *args: Any, **kwargs: Any) -> Any:
         if has_ctx_parameter and "ctx" not in kwargs:
             kwargs["ctx"] = ctx
         elif (not has_ctx_parameter) and has_kwargs_parameter:

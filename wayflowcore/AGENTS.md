@@ -92,7 +92,7 @@ Documentation of the package lives in another folder `../docs/wayflowcore/source
 ## Tooling & Environment
 
 ### Python & Dependencies
-- Python 3.10–3.13 supported (see `setup.py`, `tox.ini`).
+- Python 3.11–3.14 supported (see `setup.py` for the package range).
 - Dependency pins in `constraints/constraints*.txt` (runtime + dev).
 - `requirements-dev.txt` installs testing extras (fastapi, uvicorn, litellm, google-adk[a2a], cryptography, etc.).
 - Installation scripts (`install-dev.sh`, `install.sh`) rely on pip; **do not introduce `uv`**.

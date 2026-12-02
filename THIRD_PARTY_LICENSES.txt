@@ -1431,7 +1431,7 @@ mcp
 
 Provider: Anthropic, PBC
 
-Component(s): mcp
+Component(s): mcp, mcp-types
 
 
 Copyright: Anthropic, PBC.
@@ -1970,12 +1970,6 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 
 -------------- Separator --------------
-
-
-
-Dependency: :httpx-sse
-Copyright: Florimond Manca
-License: MIT
 
 
 

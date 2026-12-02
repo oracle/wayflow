@@ -172,6 +172,7 @@ def _start_mcp_server(
     client_key_path: Optional[str] = None,
     client_cert_path: Optional[str] = None,
     ready_timeout_s: float = 10.0,
+    extra_args: tuple[str, ...] = (),
 ) -> Tuple[subprocess.Popen, str, LogTee]:
     process_args = [
         sys.executable,
@@ -226,6 +227,8 @@ def _start_mcp_server(
                 str(oauth_callback_port),
             ]
         )
+
+    process_args.extend(extra_args)
 
     env = os.environ.copy()
     env.setdefault("PYTHONUNBUFFERED", "1")
@@ -392,6 +395,13 @@ sse_mcp_server_oauth = register_mcp_server_fixture(
         ssl_cert_reqs=int(ssl.CERT_NONE),
         auth_type="oauth",
     ),
+    deps=("oauth_callback_port",),
+)
+
+streamablehttp_mcp_server_oauth = register_mcp_server_fixture(
+    name="streamablehttp_mcp_server_oauth",
+    url_suffix="mcp",
+    start_kwargs=dict(mode="streamable-http", ssl_cert_reqs=int(ssl.CERT_NONE), auth_type="oauth"),
     deps=("oauth_callback_port",),
 )
 

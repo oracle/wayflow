@@ -7,8 +7,19 @@ WayFlow |current_version|
 New features
 ^^^^^^^^^^^^
 
+* **MCP protocol 2026-07-28**
+
+  WayFlow now requires version 2 of the MCP Python SDK. Streamable HTTP and
+  stdio automatically negotiate with modern and older servers. Use Streamable
+  HTTP for new remote servers. Existing HTTP+SSE endpoints continue to work,
+  including SSE over mTLS.
+
 Improvements
 ^^^^^^^^^^^^
+
+* **Python 3.11 minimum**
+
+  WayFlow 26.4 requires Python 3.11 or later.
 
 Bug fixes
 ^^^^^^^^^

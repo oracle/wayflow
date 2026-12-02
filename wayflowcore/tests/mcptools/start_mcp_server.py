@@ -16,7 +16,7 @@ from fastmcp.server.auth.providers.in_memory import InMemoryOAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from mcp.types import EmbeddedResource, TextResourceContents
-from pydantic import AnyUrl, BaseModel, Field
+from pydantic import BaseModel, Field
 
 from wayflowcore.mcp.mcphelpers import mcp_streaming_tool
 
@@ -170,7 +170,7 @@ def create_server(
 
         return f"random_string_{random.randint(100, 999)}"
 
-    @server.tool(description="Tool that returns a complex type")
+    @server.tool(title="generate_complex_type", description="Tool that returns a complex type")
     def generate_complex_type() -> list[str]:
         return ["value1", "value2"]
 
@@ -249,8 +249,8 @@ def create_server(
         return EmbeddedResource(
             resource=TextResourceContents(
                 text=f"{user}_response",
-                uri=AnyUrl("users://{user}/profile"),
-                mimeType="text/plain",
+                uri=f"users://{user}/profile",
+                mime_type="text/plain",
             ),
             type="resource",
         )
