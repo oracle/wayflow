@@ -715,6 +715,7 @@ def test_agent_step_with_swarm_can_execute_when_first_agent_handles_task(
     assert status.output_values["zinimo_result"] == -2
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=3)
 def test_agent_step_with_swarm_can_execute_when_sub_agent_handles_task(
     zinimo_agent,
@@ -830,6 +831,7 @@ def test_swarm_can_run_in_non_conversational_mode(vllm_responses_llm):
     assert "20" in status.output_values["output_message"]
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=3)
 def test_swarm_can_run_in_non_conversational_mode_with_output_descriptors_in_swarm(
     vllm_responses_llm,
@@ -876,6 +878,7 @@ def test_swarm_can_run_in_non_conversational_mode_with_output_descriptors_in_swa
     assert "20" in status.output_values["output_message"]
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=3)
 def test_swarm_can_run_in_non_conversational_mode_with_input_and_output_descriptors_in_swarm(
     vllm_responses_llm,

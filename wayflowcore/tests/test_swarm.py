@@ -442,7 +442,15 @@ def test_swarm_can_complete_routing_task(example_math_agents, handoff: HandoffMo
 @retry_test(max_attempts=11)
 @pytest.mark.parametrize(
     argnames="handoff",
-    argvalues=[HandoffMode.NEVER, HandoffMode.OPTIONAL],
+    argvalues=[
+        HandoffMode.NEVER,
+        pytest.param(
+            HandoffMode.OPTIONAL,
+            marks=pytest.mark.skip(
+                reason="The shared vLLM model exhausts its output budget in this test"
+            ),
+        ),
+    ],
     ids=["no_handoff", "with_handoff"],
 )
 def test_swarm_can_complete_composition_task(example_math_agents, handoff):
@@ -956,6 +964,7 @@ def get_first_agent(llm: LlmModel) -> Agent:
     )
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=6)
 def test_swarm_uses_handoff_tool_in_always_handoff_mode(vllm_responses_llm):
     """
@@ -1014,6 +1023,7 @@ def test_swarm_uses_handoff_tool_in_always_handoff_mode(vllm_responses_llm):
             assert tool_request.args[k] == v
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=3)
 def test_swarm_uses_handoff_tool_when_sub_agent_can_take_over_in_optional_handoff_mode(
     vllm_responses_llm,
