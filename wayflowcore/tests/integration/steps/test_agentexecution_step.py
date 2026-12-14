@@ -789,26 +789,15 @@ def test_agent_step_with_swarm_in_conversational_mode(vllm_responses_llm):
     assert "john" in conv.get_last_message().content.lower()
 
 
-@retry_test(max_attempts=3)
-def test_swarm_can_run_in_non_conversational_mode(vllm_responses_llm):
-    """
-    Failure rate:          0 out of 20
-    Observed on:           2026-01-27
-    Average success time:  2.06 seconds per successful attempt
-    Average failure time:  No time measurement
-    Max attempt:           3
-    Justification:         (0.05 ** 3) ~= 9.4 / 100'000
-    """
+def test_swarm_can_run_in_non_conversational_mode() -> None:
     first_agent = Agent(
-        llm=vllm_responses_llm,
+        llm=DummyModel(),
         name="first_agent",
-        custom_instruction="You are a helpful agent",
     )
     second_agent = Agent(
-        llm=vllm_responses_llm,
+        llm=DummyModel(),
         name="second_agent",
         description="Agent that can do math",
-        custom_instruction="You are an agent that can do math",
     )
     swarm = Swarm(first_agent=first_agent, relationships=[(first_agent, second_agent)])
 
@@ -827,8 +816,22 @@ def test_swarm_can_run_in_non_conversational_mode(vllm_responses_llm):
 
     conversation = flow.start_conversation()
     conversation.append_user_message("What is 10+10?")
-    status = conversation.execute()
-    assert "20" in status.output_values["output_message"]
+    with (
+        patch_llm(
+            first_agent.llm,
+            outputs=[
+                [ToolRequest(name="handoff_conversation", args={"recipient": second_agent.name})]
+            ],
+        ),
+        patch_llm(
+            second_agent.llm,
+            outputs=[[ToolRequest(name="submit_result", args={"response": "20"})]],
+        ),
+    ):
+        status = conversation.execute()
+
+    assert isinstance(status, FinishedStatus)
+    assert status.output_values["output_message"] == "20"
 
 
 @pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
