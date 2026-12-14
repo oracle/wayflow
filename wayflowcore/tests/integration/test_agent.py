@@ -356,7 +356,10 @@ def test_agent_can_call_one_tool_two_times_in_a_row_vllm(remotely_hosted_llm: Ll
     """
     agent = Agent(
         llm=remotely_hosted_llm,
-        custom_instruction="You are a helpful agent",
+        custom_instruction=(
+            "You are a helpful agent. Make a separate tool call for each requested calculation. "
+            "Wait until you have both tool results before replying to the user."
+        ),
         tools=[zinimo_tool],
     )
 

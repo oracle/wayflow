@@ -100,7 +100,7 @@ llm = VllmModel(
 llm: VllmModel  # docs-skiprow
 mcp_server_url: str # docs-skiprow
 USER_QUERY: str # docs-skiprow
-(llm, mcp_server_url, USER_QUERY, MCP_TOOL_NAME) = _update_globals(["llm_small", "sse_mcp_server", "mcp_user_query", "mcp_example_tool_name"]) # docs-skiprow # type: ignore
+(llm, mcp_server_url, USER_QUERY, MCP_TOOL_NAME) = _update_globals(["llm_small", "streamable_http_mcp_server", "mcp_user_query", "mcp_example_tool_name"]) # docs-skiprow # type: ignore
 if MCP_TOOL_NAME != "get_user_session": # docs-skiprow
     MCP_TOOLBOX_TOOL_FILTER = [MCP_TOOL_NAME] # docs-skiprow
 
