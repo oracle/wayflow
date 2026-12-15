@@ -13,7 +13,7 @@ WayFlow is a powerful, intuitive Python library for building sophisticated AI-po
 ## Get started
 
 
-To get started, set up your Python environment (Python 3.10 or newer required), and then install the WayFlow Core package.
+To get started, set up your Python environment (Python 3.11 or newer required), and then install the WayFlow Core package.
 
 ### venv
 

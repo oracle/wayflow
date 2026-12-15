@@ -4,14 +4,15 @@ jq==1.12.0
 json_repair==0.63.2
 numpy==2.2.6; python_version < "3.14"
 numpy==2.4.2; python_version == "3.14"
-pandas==2.2.3
+pandas==2.2.3; python_version < "3.14"
+pandas==2.3.3; python_version == "3.14"
 PyYAML==6.0.3
 pydantic==2.12.5
 httpx2==2.13.0
-mcp==1.30.0
+mcp==2.3.0
 pyagentspec==26.3.1
-opentelemetry-api==1.45.1
-opentelemetry-sdk==1.45.1
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
 litellm==1.104.2
 fastapi==0.141.1
 anyio==4.14.2

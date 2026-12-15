@@ -31,7 +31,7 @@ types-python-dateutil
 
 # Additional packages for tests
 cryptography>=50.0.0,<60.0.0
-fastmcp>=2.14.3
+fastmcp>=4.2.6,<5
 uvicorn>=0.23.1
 openai # testing the openai responses server
 google-adk[a2a] # testing the a2a server

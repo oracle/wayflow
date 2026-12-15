@@ -19,7 +19,7 @@ from wayflowcore.transforms.summarization import _SUMMARIZATION_WARNING_MESSAGE
 
 from .a2a.conftest import a2a_server_fixture  # noqa
 from .a2a.test_a2aagent import a2a_agent, connection_config_no_verify  # noqa
-from .mcptools.conftest import sse_mcp_server_http  # noqa
+from .mcptools.conftest import streamablehttp_mcp_server_http  # noqa
 from .mcptools.test_mcp_tools import MCP_USER_QUERY
 from .test_ociagent import agent as oci_agent  # noqa
 from .testhelpers.testhelpers import retry_test
@@ -125,8 +125,10 @@ def make_update_globals(test_globs: Dict[str, Any], pytest_request):
             replacements["oci_agent"] = pytest_request.getfixturevalue("oci_agent")
         if "a2a_agent" in varnames_to_update:
             replacements["a2a_agent"] = pytest_request.getfixturevalue("a2a_agent")
-        elif "sse_mcp_server" in varnames_to_update:
-            replacements["sse_mcp_server"] = pytest_request.getfixturevalue("sse_mcp_server_http")
+        if "streamable_http_mcp_server" in varnames_to_update:
+            replacements["streamable_http_mcp_server"] = pytest_request.getfixturevalue(
+                "streamablehttp_mcp_server_http"
+            )
 
         return tuple(replacements[name] for name in varnames_to_update)
 

@@ -7,7 +7,7 @@
 # (UPL) 1.0 (LICENSE-UPL or https://oss.oracle.com/licenses/upl), at your option.
 
 # Default Python version
-PYTHON_CMD="python3.10"
+PYTHON_CMD="python3.11"
 
 # Check if the selected Python version is available
 if ! command -v "$PYTHON_CMD" &> /dev/null; then

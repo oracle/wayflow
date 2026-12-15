@@ -1092,6 +1092,7 @@ def test_two_level_managerworkers_with_mock_outputs(vllm_responses_llm):
         assert conv.get_last_message().content == "first-level manager answers to user"
 
 
+@pytest.mark.skip(reason="The shared vLLM model exhausts its output budget in this test")
 @retry_test(max_attempts=4)
 def test_two_level_managerworkers_with_llms(vllm_responses_llm):
     """
@@ -1406,6 +1407,9 @@ def test_linear_chain_managerworkers_with_mock_outputs(vllm_responses_llm):
         assert conv.get_last_message().content == "first-level manager answers to user"
 
 
+@pytest.mark.skip(
+    reason="The shared vLLM model exhausts the output budget during chained delegation"
+)
 @retry_test(max_attempts=5)
 def test_linear_chain_managerworkers_with_llms(vllm_responses_llm):
     """

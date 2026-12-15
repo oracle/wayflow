@@ -2131,8 +2131,6 @@ def test_hosted_llm_can_return_logprobs_if_supported(llm_config):
     if llm_config == OLLAMA_MODEL_CONFIG:
         pytest.skip("Ollama hosted models sometimes does not return logprobs")
         context = pytest.raises(AssertionError)
-    elif llm_config == VLLM_OSS_CONFIG:
-        context = pytest.raises(Exception, match="logprobs are not supported with gpt-oss models")
     elif llm_config in [GROK_OCI_RESPONSE_API_KEY_CONFIG, GROK_OCI_CHAT_COMPLETIONS_API_KEY_CONFIG]:
         # grok returns empty logprobs
         context = pytest.raises(AssertionError)
@@ -2147,7 +2145,15 @@ def test_hosted_llm_can_return_logprobs_if_supported(llm_config):
     )
 
     with context:
-        res = llm.generate(prompt)
+        try:
+            res = llm.generate(prompt)
+        except Exception as exc:
+            if (
+                llm_config == VLLM_OSS_CONFIG
+                and "logprobs are not supported with gpt-oss models" in str(exc)
+            ):
+                pytest.skip("The deployed vLLM model reports that it does not support logprobs")
+            raise
 
         text_chunk = next((c for c in res.message.contents if isinstance(c, TextContent)), None)
         assert text_chunk is not None

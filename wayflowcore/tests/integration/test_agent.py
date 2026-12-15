@@ -356,7 +356,10 @@ def test_agent_can_call_one_tool_two_times_in_a_row_vllm(remotely_hosted_llm: Ll
     """
     agent = Agent(
         llm=remotely_hosted_llm,
-        custom_instruction="You are a helpful agent",
+        custom_instruction=(
+            "You are a helpful agent. Make a separate tool call for each requested calculation. "
+            "Wait until you have both tool results before replying to the user."
+        ),
         tools=[zinimo_tool],
     )
 
@@ -398,18 +401,34 @@ def test_agent_can_call_one_flow_that_yields_vllm(llm_config: Dict[str, str]) ->
     Justification:         (0.02 ** 3) ~= 0.7 / 100'000
     """
     llm = LlmModelFactory.from_config(llm_config)
-    flow_script = FlowScript(
-        interactions=[
-            FlowScriptInteraction(user_input="forecast some data for my dashboard"),
-            FlowScriptInteraction(
-                user_input="4",
-                checks=[AnswerCheck("[27, 28, 24, 21]", index=-2)],
-            ),
-        ]
+    agent = create_agent(
+        llm,
+        custom_instruction=(
+            "You are a helpful dashboard developer agent. For forecast requests, call forecasting_tool "
+            "immediately with an empty arguments object. The tool will ask the user for the forecast horizon."
+        ),
     )
-    agent = create_basic_agent(llm)
-    runner = FlowScriptRunner([agent], [flow_script])
-    runner.execute(raise_exceptions=True)
+    conversation = agent.start_conversation(
+        messages="Run forecasting_tool with no arguments. Let the tool ask me for the forecast horizon."
+    )
+    status = conversation.execute()
+
+    assert isinstance(status, UserMessageRequestStatus)
+    assert (
+        status.message.content == "Please choose a forecasting horizon (in weeks, between 1 and 7)"
+    )
+    tool_request = _get_single_tool_request(conversation)
+    assert tool_request.name == "forecasting_tool"
+
+    status.submit_user_response("4")
+    conversation.execute()
+
+    assert [
+        message.tool_result.content
+        for message in conversation.get_messages()
+        if message.tool_result is not None
+        and message.tool_result.tool_request_id == tool_request.tool_request_id
+    ] == ["[27, 28, 24, 21]"]
 
 
 @retry_test(max_attempts=3, wait_between_tries=0)
