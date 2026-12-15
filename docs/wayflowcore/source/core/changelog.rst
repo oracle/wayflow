@@ -17,16 +17,19 @@ New features
 Improvements
 ^^^^^^^^^^^^
 
-* **Python 3.11 minimum**
-
-  WayFlow 26.4 requires Python 3.11 or later.
-
 * **Pandas 3 in-memory datastore compatibility**
   In-memory datastores preserve nullable and union-typed property values across pandas versions.
   Non-nullable boolean and float properties use native column dtypes where possible.
 
 Bug fixes
 ^^^^^^^^^
+
+Possibly Breaking Changes
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+* **Python 3.10 support removed**
+
+  WayFlow 26.4 requires Python 3.11 or later.
 
 WayFlow 26.3.1
 --------------

@@ -871,7 +871,7 @@ async def test_mcp_toolboxes_from_different_servers_do_not_conflict_in_same_agen
     with _register_conversation(conversation):
         # We call this method to actively retrieve tools from the lazy toolboxes
         all_agent_tools = await AgentConversationExecutor._collect_tools(config=agent, curr_iter=0)
-    # 17 from toolbox 1, 2 from toolbox 2
+    # The primary server provides 18 tools and the alternate server provides 3.
     assert len(all_agent_tools) == 18 + 3
     # Ensure that one tool from the first toolbox and one from the second are in the list
     tool_names = set(tool.name for tool in all_agent_tools)
@@ -1551,8 +1551,8 @@ def test_streaming_mcp_tool_streams_correctly(
     expected_outputs: Any,
     request: pytest.FixtureRequest,
     transport_fixture: str,
-    with_mcp_enabled,
-):
+    with_mcp_enabled: None,
+) -> None:
     """
     Measuring over 20 attempts,
     * mean time to first chunk (s) is 0.228, max is 0.256

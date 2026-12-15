@@ -80,7 +80,7 @@ class ConnectionCompletedStatus:
 
 
 def _translate_mcp_connection_error(
-    exc: BaseException, *, during_negotiation: bool = False
+    exc: BaseException, during_negotiation: bool = False
 ) -> Optional[BaseException]:
     """
     If `exc` (or any sub-exception in an ExceptionGroup) looks like an MCP connection/auth
