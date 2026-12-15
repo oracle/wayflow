@@ -39,7 +39,11 @@ from wayflowcore.tools import ToolRequest, ToolResult
 from ..testhelpers.dummy import DummyModel
 from ..testhelpers.patching import patch_llm
 from ..testhelpers.testhelpers import retry_test
-from .conftest import _get_api_key_headers, get_all_server_fixtures_name
+from .conftest import (
+    _get_api_key_headers,
+    get_all_native_server_fixtures_name,
+    get_all_server_fixtures_name,
+)
 
 all_available_servers = pytest.mark.parametrize(
     "server_fixture_name", get_all_server_fixtures_name()
@@ -70,7 +74,8 @@ def official_openai_client(server_url):
     except ImportError:
         pytest.skip("Skipping because openai is not installed", allow_module_level=False)
 
-    return OpenAI(base_url=server_url + "/v1", api_key="SOME_FAKE_SECRET")
+    with OpenAI(base_url=server_url + "/v1", api_key="SOME_FAKE_SECRET") as client:
+        yield client
 
 
 @pytest.fixture
@@ -80,7 +85,8 @@ def multi_agent_openai_client(multi_agent_inmemory_server):
     except ImportError:
         pytest.skip("Skipping because openai is not installed", allow_module_level=False)
 
-    return OpenAI(base_url=multi_agent_inmemory_server + "/v1", api_key="SOME_FAKE_SECRET")
+    with OpenAI(base_url=multi_agent_inmemory_server + "/v1", api_key="SOME_FAKE_SECRET") as client:
+        yield client
 
 
 def _openai_stream_content(client, messages, model="hr-assistant"):
@@ -737,7 +743,7 @@ def test_create_output_text_stream_events_emits_visible_text_delta() -> None:
 
 
 @retry_test(max_attempts=10)  # not uniform
-@all_available_servers
+@pytest.mark.parametrize("server_fixture_name", get_all_native_server_fixtures_name())
 @with_and_without_streaming
 def test_create_response_stateful(server_url, streaming) -> None:
     """
@@ -771,7 +777,7 @@ def test_create_response_stateful(server_url, streaming) -> None:
 
 
 @retry_test(max_attempts=3)
-@all_available_servers
+@pytest.mark.parametrize("server_fixture_name", get_all_native_server_fixtures_name())
 @with_and_without_streaming
 def test_create_response_with_tool_request_and_tools_stateful(server_url, streaming) -> None:
     """

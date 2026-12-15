@@ -21,7 +21,7 @@ from wayflowcore.datastore._utils import (
 from wayflowcore.datastore.datastore import Datastore
 from wayflowcore.datastore.entity import Entity, EntityAsDictT
 from wayflowcore.idgeneration import IdGenerator
-from wayflowcore.property import VectorProperty
+from wayflowcore.property import BooleanProperty, FloatProperty, VectorProperty
 from wayflowcore.search import (
     BaseInMemoryVectorIndex,
     EntityVectorIndex,
@@ -38,6 +38,8 @@ from wayflowcore.serialization.serializer import serialize_to_dict
 logger = getLogger(__name__)
 
 _INMEMORY_USER_WARNING = "InMemoryDatastore is for DEVELOPMENT and PROOF-OF-CONCEPT ONLY!"
+_NATIVE_COLUMN_DTYPES = {BooleanProperty: "bool", FloatProperty: "float64"}
+_NATIVE_FLOAT_TYPES = (float, np.float64)
 
 _USER_WARNING_MESSAGE_INTERNAL = (
     "InMemoryDatastore is for DEVELOPMENT and PROOF-OF-CONCEPT ONLY!\n"
@@ -57,17 +59,34 @@ _USER_WARNING_MESSAGE_INTERNAL = (
 class _InMemoryDatatable(Datatable):
     def __init__(self, entity_description: Entity):
         self.entity_description = entity_description
-        column_names = [p_name for p_name in entity_description.properties]
-        self._data = pd.DataFrame(columns=column_names)
+        # Select dtypes from the schema before pandas can infer them from a batch.
+        # Object columns preserve Python values such as None and mixed union members.
+        self._data = pd.DataFrame(
+            {
+                name: pd.Series(dtype=_NATIVE_COLUMN_DTYPES.get(type(prop), "object"))
+                for name, prop in entity_description.properties.items()
+            }
+        )
+
+    def _widen_for_float_subclasses(self, column: str, values: List[Any]) -> None:
+        series = self._data[column]
+        if series.dtype == "float64" and any(
+            type(value) not in _NATIVE_FLOAT_TYPES for value in values
+        ):
+            # FloatProperty accepts subclasses, whose behavior can be lost in a float64 array.
+            self._data[column] = series.astype(object)
 
     def _convert_where_to_filter(
         self, where: Dict[str, Any]
     ) -> np.ndarray[Any, np.dtype[np.bool_]]:
         if not where:
             return np.zeros((len(self._data),), dtype=bool)
-        where_clauses = [
-            self._data[where_col] == where_val for where_col, where_val in where.items()
-        ]
+        where_clauses = []
+        for column, value in where.items():
+            series = self._data[column]
+            if series.dtype == "float64" and type(value) not in _NATIVE_FLOAT_TYPES:
+                series = series.astype(object)
+            where_clauses.append(series == value)
         # np.all returns Any, for some reason
         return cast(np.ndarray[Any, np.dtype[np.bool_]], np.all(where_clauses, axis=0))
 
@@ -98,7 +117,10 @@ class _InMemoryDatatable(Datatable):
         validate_partial_entity(self.entity_description, where)
         validate_partial_entity(self.entity_description, update)
         where_filter = self._convert_where_to_filter(where)
+        if not where_filter.any():
+            return []
         for column, new_value in update.items():
+            self._widen_for_float_subclasses(column, [new_value])
             self._data.loc[where_filter, column] = new_value
         # We can cast here, because we create the data ourselves and ensure column names
         # are str (stricter than hashable returned by DataFrame.to_dict)
@@ -118,15 +140,20 @@ class _InMemoryDatatable(Datatable):
             entities = [entities]
             unpack_list = True
         new_data = self._add_defaults(entities)
+        if not new_data:
+            return new_data
+
+        columns = {}
+        for column in new_data[0]:
+            values = [entity[column] for entity in new_data]
+            self._widen_for_float_subclasses(column, values)
+            columns[column] = pd.Series(values, dtype=self._data[column].dtype)
+        batch = pd.DataFrame(columns, index=range(len(new_data)))
+
         if len(self._data) > 0:
-            self._data = pd.concat([self._data, pd.DataFrame(new_data)])
+            self._data = pd.concat([self._data, batch])
         else:
-            # Pandas throws a FutureWarning on concatenation when self._data is empty:
-            # The behavior of DataFrame concatenation with empty or all-NA entries is deprecated.
-            # In a future version, this will no longer exclude empty or all-NA columns when
-            # determining the result dtypes. To retain the old behavior, exclude the relevant
-            # entries before the concat operation.
-            self._data = pd.DataFrame(new_data)
+            self._data = batch
         return new_data[0] if unpack_list else new_data
 
     def delete(self, where: Dict[str, Any]) -> None:

@@ -4,13 +4,14 @@
 # (LICENSE-APACHE or http://www.apache.org/licenses/LICENSE-2.0) or Universal Permissive License
 # (UPL) 1.0 (LICENSE-UPL or https://oss.oracle.com/licenses/upl), at your option.
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple, Union
+from typing import Callable, List, Optional, Tuple, Union
 
 import httpx2
 import pytest
@@ -28,7 +29,7 @@ from ..datastores.conftest import (
     all_postgres_connection_config_env_variables_are_specified,
     get_postgres_connection_config,
 )
-from ..utils import LogTee, _terminate_process_tree, get_available_port
+from ..utils import LogTee, _terminate_process_tree
 from .datastore_agent_server import ORACLE_DB_CREATE_DDL, ORACLE_DB_DELETE_DDL
 
 
@@ -51,7 +52,6 @@ def start_server(
     tool_registry: Optional[str],
     server_storage: str,
     host: str,
-    port: int,
     connection_config_file: Optional[str] = None,
     setup_datastore: bool = True,
     timeout: float = 25,
@@ -60,7 +60,7 @@ def start_server(
         "wayflow",
         "serve",
         "--port",
-        str(port),
+        "0",
         "--host",
         host,
         "--server-storage",
@@ -79,55 +79,56 @@ def start_server(
     if connection_config_file:
         cmd.extend(["--datastore-connection-config", connection_config_file])
 
-    url = f"http://{host}:{port}"
-    print(f"Starting server at {url} with: {' '.join(cmd)}")
-
-    return _run_server(url=url, cmd=cmd, timeout=timeout)
+    return _run_server(cmd=cmd, timeout=timeout)
 
 
 def _run_server(
-    url: str,
     cmd: List[str],
     timeout: float,
-):
-    process: Optional[Any] = None
+) -> Tuple[subprocess.Popen, str, LogTee]:
+    print(f"Starting server with: {' '.join(cmd)}")
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,  # line-buffered
+        start_new_session=True,
+    )
+    tee = None
     try:
-
-        process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,  # line-buffered
-            start_new_session=True,
-        )
-
-        # Tee logs to CI and keep a ring buffer
         if process.stdout is None:
             raise RuntimeError("Failed to capture server stdout")
         tee = LogTee(process.stdout, prefix="[uvicorn] ")
         tee.start()
 
-        # Poll for readiness or early exit
-        start = time.time()
-        while time.time() - start < timeout:
+        url = None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             rc = process.poll()
             if rc is not None:
                 raise RuntimeError(f"Uvicorn exited early with code {rc}.\nLogs:\n{tee.dump()}")
 
-            if _check_server_is_up(url):
-                print("Server is up.", flush=True)
+            # Uvicorn reports the OS-assigned address once it has bound the socket.
+            if url is None:
+                startup_log = "\n".join(tee.lines.copy())
+                match = re.search(r"Uvicorn running on (http://\S+)", startup_log)
+                if match is not None:
+                    url = match[1]
+
+            if url is not None and _check_server_is_up(url):
+                print(f"Server is up at {url}.", flush=True)
                 return process, url, tee
             time.sleep(0.2)
 
-        # Timed out
         raise RuntimeError(
             f"Uvicorn server did not start in time ({timeout}s).\nLogs so far:\n{tee.dump()}"
         )
-    except Exception as e:
-        if process:
-            _terminate_process_tree(process, timeout=5.0)
-        raise e
+    except BaseException:
+        _terminate_process_tree(process, timeout=5.0)
+        if tee is not None:
+            tee.stop()
+        raise
 
 
 def _delete_table(
@@ -172,7 +173,7 @@ def register_wayflow_server_fixture(
         Callable[[], Union[PostgresDatabaseConnectionConfig, OracleDatabaseConnectionConfig]]
     ] = None,
 ):
-    def _fixture(request):
+    def _fixture():
         llama_endpoint = os.environ.get("LLAMA_API_URL")
         new_agent_files = []
         for agent_config in agent_configs:
@@ -186,7 +187,6 @@ def register_wayflow_server_fixture(
 
         start_kwargs = {
             "host": host,
-            "port": get_available_port(request.getfixturevalue("session_tmp_path")),
             "server_storage": server_storage,
             "agent_configs": new_agent_files,
             "agent_ids": agent_ids,
@@ -204,13 +204,14 @@ def register_wayflow_server_fixture(
             _delete_table(connection_config)
             start_kwargs["connection_config_file"] = str(config_file.name)
 
-        process, url, tee = start_server(**start_kwargs)
         try:
-            yield url
+            process, url, tee = start_server(**start_kwargs)
+            try:
+                yield url
+            finally:
+                _terminate_process_tree(process, timeout=5.0)
+                tee.stop()
         finally:
-            _terminate_process_tree(process, timeout=5.0)
-            tee.stop()
-
             for new_agent_file in new_agent_files:
                 os.remove(new_agent_file)
 
@@ -269,13 +270,10 @@ wayflow_server_http_oracle = register_wayflow_server_fixture(
 
 
 @pytest.fixture(scope="session")
-def multi_agent_inmemory_server(session_tmp_path):
-    available_port = get_available_port(session_tmp_path)
-    print(f"Starting a multi-agent server on port {available_port}")
-    cmd = [sys.executable, str(TEST_DIR / "multi_agent_server.py"), "--port", str(available_port)]
-    url = f"http://127.0.0.1:{available_port}"
+def multi_agent_inmemory_server():
+    cmd = [sys.executable, str(TEST_DIR / "multi_agent_server.py"), "--port", "0"]
 
-    process, url, tee = _run_server(url, cmd, timeout=20)
+    process, url, tee = _run_server(cmd, timeout=20)
     try:
         yield url
     finally:
@@ -297,23 +295,45 @@ def oracle_db_with_names():
 
 
 @pytest.fixture(scope="session")
-def datastore_agent_inmemory_server(oracle_db_with_names, session_tmp_path):
-    available_port = get_available_port(session_tmp_path)
-    print(f"Starting datastore agent server on port {available_port}")
-    cmd = [
-        sys.executable,
-        str(TEST_DIR / "datastore_agent_server.py"),
-        "--port",
-        str(available_port),
-    ]
-    url = f"http://127.0.0.1:{available_port}"
+def datastore_agent_inmemory_server(oracle_db_with_names):
+    cmd = [sys.executable, str(TEST_DIR / "datastore_agent_server.py"), "--port", "0"]
 
-    process, url, tee = _run_server(url, cmd, timeout=20)
+    process, url, tee = _run_server(cmd, timeout=20)
     try:
         yield url
     finally:
         _terminate_process_tree(process, timeout=5.0)
         tee.stop()
+
+
+# These server fixtures use native tool calling for the stateful response tests.
+NATIVE_HR_AGENT_PARAMS = {
+    **HR_AGENT_PARAMS,
+    "agent_configs": [TEST_DIR / "hr_agent_native.json", TEST_DIR / "simple_flow.json"],
+}
+
+wayflow_server_http_native_inmemory = register_wayflow_server_fixture(
+    name="wayflow_server_http_native_inmemory",
+    host="127.0.0.1",
+    **NATIVE_HR_AGENT_PARAMS,
+    server_storage="in-memory",
+)
+
+wayflow_server_http_native_postgres = register_wayflow_server_fixture(
+    name="wayflow_server_http_native_postgres",
+    **NATIVE_HR_AGENT_PARAMS,
+    host="127.0.0.1",
+    server_storage="postgres-db",
+    connection_config_callable=get_postgres_connection_config,
+)
+
+wayflow_server_http_native_oracle = register_wayflow_server_fixture(
+    name="wayflow_server_http_native_oracle",
+    **NATIVE_HR_AGENT_PARAMS,
+    host="127.0.0.1",
+    server_storage="oracle-db",
+    connection_config_callable=get_oracle_connection_config,
+)
 
 
 def get_all_server_fixtures_name():
@@ -323,3 +343,12 @@ def get_all_server_fixtures_name():
     if all_oracle_tls_connection_config_env_variables_are_specified():
         server_fixtures_names.append("wayflow_server_http_oracle")
     return server_fixtures_names
+
+
+def get_all_native_server_fixtures_name():
+    # Map regular fixture names to their separately registered native tool calling counterparts,
+    # such as wayflow_server_http_inmemory → wayflow_server_http_native_inmemory.
+    return [
+        name.replace("wayflow_server_http_", "wayflow_server_http_native_")
+        for name in get_all_server_fixtures_name()
+    ]

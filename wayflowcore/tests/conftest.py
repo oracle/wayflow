@@ -212,7 +212,7 @@ VLLM_OSS_CONFIG = {
     "model_type": "vllm",
     "host_port": oss_api_url,
     "model_id": "openai/gpt-oss-120b",
-    "generation_config": {"max_tokens": 512},
+    "generation_config": {"max_tokens": 1024},
     "api_type": OpenAIAPIType.RESPONSES,
     "retry_policy": _create_live_llm_test_retry_policy(),
 }
@@ -896,7 +896,7 @@ def guard_all_filewrites(monkeypatch: Any, tmp_path: str, session_tmp_path: str)
 
 
 @pytest.fixture
-def with_mcp_enabled():
+def with_mcp_enabled() -> Iterator[None]:
     with authless_mcp_enabled():
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=SecurityWarning)

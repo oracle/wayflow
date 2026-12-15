@@ -45,7 +45,7 @@ Installation
     .. code-block:: bash
       :substitutions:
 
-        python3.10 -m venv <venv_name>
+        python3.11 -m venv <venv_name>
         source <venv_name>/bin/activate
 
   2. Move to the *wayflowcore/wayflowcore* directory:
@@ -100,7 +100,7 @@ Python version
    * - Python 3.9
      - Unsupported
    * - Python 3.10
-     - Supported
+     - Unsupported
    * - Python 3.11
      - Supported
    * - Python 3.12

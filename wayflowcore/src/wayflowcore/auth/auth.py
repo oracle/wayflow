@@ -49,6 +49,8 @@ class AuthChallengeResult(SerializableDataclass):
     error: Optional[Exception] = None
     """Exception describing failure to complete the challenge (e.g., user
         cancelled, redirect contained an error parameter, network/timeout)."""
+    iss: Optional[str] = None
+    """Issuer returned in the authorization response when the provider includes it."""
 
 
 class AuthConfig(SerializableObject, ABC):

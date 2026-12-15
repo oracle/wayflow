@@ -59,7 +59,7 @@ First, let’s see how to create and start a simple MCP server exposing a couple
     :end-before: # .. end-##Create_a_MCP_Server
 
 This MCP server exposes two example tools: ``get_user_session`` and ``get_payslips``.
-Once started, it will be available at (by default): ``http://localhost:8080/sse``.
+Once started, it will be available at (by default): ``http://localhost:8080/mcp``.
 
 
 .. note::
@@ -68,7 +68,11 @@ Once started, it will be available at (by default): ``http://localhost:8080/sse`
     - Use :ref:`Stdio <stdiotransport>` when launching and communicating with an MCP server as a local subprocess on the same machine as the client.
     - Use :ref:`Streamable HTTP <streamablehttpmtlstransport>` when connecting to a remote MCP server.
 
-    For more information, visit https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#stdio
+    WayFlow automatically negotiates MCP 2026-07-28 or an older protocol over
+    these transports. The legacy HTTP+SSE transports remain available for
+    servers that still expose an SSE endpoint.
+
+    For more information, visit https://modelcontextprotocol.io/specification/2026-07-28/basic/transports
 
 
 Connecting an Agent to the MCP Server
@@ -214,19 +218,20 @@ To enable auth simply provide an Auth configuration to an MCP Client Transport (
 .. code-block:: python
 
     import webbrowser
-    from wayflowcore.mcp import MCPOAuthConfigFactory
+    from wayflowcore.mcp import MCPOAuthConfigFactory, StreamableHTTPTransport
 
     oauth_callback_port = 8001 # depends on your MCP server configuration
     auth = MCPOAuthConfigFactory.with_dynamic_discovery(
         redirect_uri=f"http://localhost:{oauth_callback_port}/callback"
     )
-    client_transport = SSETransport(url=sse_mcp_server_oauth, auth=auth)
+    client_transport = StreamableHTTPTransport(url="https://mcp.example.com/mcp", auth=auth)
 
     tool = MCPTool(
         name="generate_random_string",
         description="1234567",
         client_transport=client_transport,
         input_descriptors=[],
+        _validate_tool_exist_on_server=False,
         # ^ make sure to specify the input/output descriptors for the tool
     )
 
@@ -252,7 +257,7 @@ now authenticated MCP Client sessions.
     status = conv.execute()
 
     assert isinstance(status, AuthChallengeRequestStatus)
-    authorization_url = status.auth_request.authorization_url
+    authorization_url = status.challenge.authorization_url
 
     # The client app must consume the authorization URL, fetch the code/state
     # and submit it back to complete the OAuth flow.
@@ -264,6 +269,9 @@ now authenticated MCP Client sessions.
 
     # The conversation is resumed, and returns the expected result
     status = conv.execute()
+
+If the OAuth provider includes an ``iss`` parameter in the callback, pass it
+as ``AuthChallengeResult(iss=...)`` along with the code and state.
 
 
 **API Reference:** :ref:`OAuthClientConfig <oauthclientconfig>`
@@ -291,11 +299,11 @@ of your MCP server (depending on the implementation).
 
 .. code-block:: python
 
-    server = FastMCP(
+    from mcp.server import MCPServer
+
+    server = MCPServer(
         name="Example MCP Server",
         instructions="A MCP Server.",
-        host=host,
-        port=port,
     )
 
     @server.tool(description="Tool that generates a dictionary", structured_output=True)
@@ -351,11 +359,11 @@ This also enables the use of multi-output in tools by using tuples.
     class GenerateDictOut(RootModel[dict[str, str]], title="tool_output"):
         pass
 
-    server = FastMCP(
+    from mcp.server import MCPServer
+
+    server = MCPServer(
         name="Example MCP Server",
         instructions="A MCP Server.",
-        host=host,
-        port=port,
     )
 
     @server.tool(description="Tool that generates a dictionary", structured_output=True)

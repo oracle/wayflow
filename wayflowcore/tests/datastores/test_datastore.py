@@ -25,7 +25,14 @@ from wayflowcore.exceptions import (
     DatastoreKeyError,
     DatastoreTypeError,
 )
-from wayflowcore.property import DictProperty, FloatProperty, IntegerProperty, StringProperty
+from wayflowcore.property import (
+    BooleanProperty,
+    DictProperty,
+    FloatProperty,
+    IntegerProperty,
+    StringProperty,
+    UnionProperty,
+)
 from wayflowcore.serialization.serializer import autodeserialize, serialize
 from wayflowcore.warnings import SecurityWarning
 
@@ -153,6 +160,90 @@ def test_nullable_property(testing_data_store: Datastore):
     }
     new_department = testing_data_store.create("departments", department_without_optional_manager)
     assert new_department["assistant_to_the_regional_manager"] is None
+
+
+def test_in_memory_nullable_string_values_are_preserved():
+    entity = Entity(properties={"value": nullable(StringProperty())})
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=f"{_INMEMORY_USER_WARNING}*")
+        datastore = InMemoryDatastore({"items": entity})
+
+    datastore.create("items", [{"value": "text"}, {"value": None}])
+
+    assert datastore.list("items") == [{"value": "text"}, {"value": None}]
+
+
+def test_in_memory_union_property_can_be_updated_to_another_type():
+    entity = Entity(
+        properties={
+            "ID": IntegerProperty(),
+            "value": UnionProperty(any_of=[StringProperty(), IntegerProperty()]),
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=f"{_INMEMORY_USER_WARNING}*")
+        datastore = InMemoryDatastore({"items": entity})
+
+    datastore.create("items", {"ID": 1, "value": "text"})
+    updated = datastore.update("items", where={"ID": 1}, update={"value": 42})
+
+    assert updated == [{"ID": 1, "value": 42}]
+
+
+def test_in_memory_preserves_column_dtypes_across_writes():
+    entity = Entity(
+        properties={
+            "id": IntegerProperty(),
+            "score": FloatProperty(),
+            "active": BooleanProperty(),
+            "optional_score": nullable(FloatProperty()),
+        }
+    )
+    with pytest.warns(UserWarning, match=_INMEMORY_USER_WARNING):
+        datastore = InMemoryDatastore({"items": entity})
+
+    first = {"id": True, "score": 1.25, "active": True, "optional_score": None}
+    second = {"id": 2**100, "score": 2.5, "active": False, "optional_score": 3.0}
+    datastore.create("items", first)
+    datastore.create("items", [second])
+    assert datastore.list("items", where={"score": 2.5, "active": False}) == [second]
+
+    changes = {"score": 4.0, "active": True, "optional_score": None}
+    assert datastore.update("items", where={"id": second["id"]}, update=changes) == [
+        second | changes
+    ]
+    records = datastore.list("items")
+    assert records == [first, second | changes]
+    assert records[0]["id"] is True
+    assert datastore._datatables["items"]._data.dtypes.astype(str).to_dict() == {
+        "id": "object",
+        "score": "float64",
+        "active": "bool",
+        "optional_score": "object",
+    }
+
+
+@pytest.mark.parametrize("replace_existing", [False, True], ids=["append", "update"])
+def test_in_memory_preserves_float_subclasses(replace_existing: bool):
+    class CustomFloat(float):
+        def __eq__(self, other: object) -> bool:
+            return False
+
+    entity = Entity(properties={"score": FloatProperty()})
+    with pytest.warns(UserWarning, match=_INMEMORY_USER_WARNING):
+        datastore = InMemoryDatastore({"items": entity})
+    datastore.create("items", {"score": 1.25})
+    assert datastore.list("items", where={"score": CustomFloat(1.25)}) == []
+
+    score = CustomFloat(2.5)
+    if replace_existing:
+        datastore.update("items", where={"score": 1.25}, update={"score": score})
+    else:
+        datastore.create("items", {"score": score})
+
+    column = datastore._datatables["items"]._data["score"]
+    assert column.dtype == "object"
+    assert column.iloc[-1] is score
 
 
 def test_multiple_datastores_in_same_process():
