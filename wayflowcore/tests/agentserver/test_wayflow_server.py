@@ -74,7 +74,8 @@ def official_openai_client(server_url):
     except ImportError:
         pytest.skip("Skipping because openai is not installed", allow_module_level=False)
 
-    return OpenAI(base_url=server_url + "/v1", api_key="SOME_FAKE_SECRET")
+    with OpenAI(base_url=server_url + "/v1", api_key="SOME_FAKE_SECRET") as client:
+        yield client
 
 
 @pytest.fixture
@@ -84,7 +85,8 @@ def multi_agent_openai_client(multi_agent_inmemory_server):
     except ImportError:
         pytest.skip("Skipping because openai is not installed", allow_module_level=False)
 
-    return OpenAI(base_url=multi_agent_inmemory_server + "/v1", api_key="SOME_FAKE_SECRET")
+    with OpenAI(base_url=multi_agent_inmemory_server + "/v1", api_key="SOME_FAKE_SECRET") as client:
+        yield client
 
 
 def _openai_stream_content(client, messages, model="hr-assistant"):
