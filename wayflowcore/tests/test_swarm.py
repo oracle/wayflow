@@ -429,11 +429,23 @@ def test_swarm_can_complete_routing_task(example_math_agents, handoff: HandoffMo
     Max attempt:           3
     Justification:         (0.02 ** 3) ~= 0.7 / 100'000
     """
-    math_swarm = _get_math_swarm(*example_math_agents, handoff=handoff)
-    conv = math_swarm.start_conversation()  # first agent is fooza
+    bwip_agent, zbuk_agent, fooza_agent = example_math_agents
+    # Specialists return their answers through the delegation, so only the caller needs routes.
+    math_swarm = Swarm(
+        first_agent=fooza_agent,
+        relationships=[(fooza_agent, bwip_agent), (fooza_agent, zbuk_agent)],
+        handoff=handoff,
+    )
+    conv = math_swarm.start_conversation()
     conv.append_user_message("compute the result the zbuk operation of 4 and 5")
     conv.execute()
 
+    assert any(
+        request.name in {_SEND_MESSAGE_TOOL_NAME, _HANDOFF_TOOL_NAME}
+        and request.args.get("recipient") == zbuk_agent.name
+        for message in conv.get_messages()
+        for request in (message.tool_requests or [])
+    )
     last_message = conv.get_last_message()
     assert last_message is not None
     assert "14" in last_message.content
