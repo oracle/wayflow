@@ -26,6 +26,7 @@ from wayflowcore.exceptions import (
     DatastoreTypeError,
 )
 from wayflowcore.property import (
+    BooleanProperty,
     DictProperty,
     FloatProperty,
     IntegerProperty,
@@ -187,6 +188,62 @@ def test_in_memory_union_property_can_be_updated_to_another_type():
     updated = datastore.update("items", where={"ID": 1}, update={"value": 42})
 
     assert updated == [{"ID": 1, "value": 42}]
+
+
+def test_in_memory_preserves_column_dtypes_across_writes():
+    entity = Entity(
+        properties={
+            "id": IntegerProperty(),
+            "score": FloatProperty(),
+            "active": BooleanProperty(),
+            "optional_score": nullable(FloatProperty()),
+        }
+    )
+    with pytest.warns(UserWarning, match=_INMEMORY_USER_WARNING):
+        datastore = InMemoryDatastore({"items": entity})
+
+    first = {"id": True, "score": 1.25, "active": True, "optional_score": None}
+    second = {"id": 2**100, "score": 2.5, "active": False, "optional_score": 3.0}
+    datastore.create("items", first)
+    datastore.create("items", [second])
+    assert datastore.list("items", where={"score": 2.5, "active": False}) == [second]
+
+    changes = {"score": 4.0, "active": True, "optional_score": None}
+    assert datastore.update("items", where={"id": second["id"]}, update=changes) == [
+        second | changes
+    ]
+    records = datastore.list("items")
+    assert records == [first, second | changes]
+    assert records[0]["id"] is True
+    assert datastore._datatables["items"]._data.dtypes.astype(str).to_dict() == {
+        "id": "object",
+        "score": "float64",
+        "active": "bool",
+        "optional_score": "object",
+    }
+
+
+@pytest.mark.parametrize("replace_existing", [False, True], ids=["append", "update"])
+def test_in_memory_preserves_float_subclasses(replace_existing: bool):
+    class CustomFloat(float):
+        def __eq__(self, other: object) -> bool:
+            return False
+
+    entity = Entity(properties={"score": FloatProperty()})
+    with pytest.warns(UserWarning, match=_INMEMORY_USER_WARNING):
+        datastore = InMemoryDatastore({"items": entity})
+    datastore.create("items", {"score": 1.25})
+    assert datastore.list("items", where={"score": CustomFloat(1.25)}) == []
+
+    score = CustomFloat(2.5)
+    if replace_existing:
+        datastore.update("items", where={"score": 1.25}, update={"score": score})
+    else:
+        datastore.create("items", {"score": score})
+
+    column = datastore._datatables["items"]._data["score"]
+    assert column.dtype == "object"
+    assert column.iloc[-1] is score
 
 
 def test_multiple_datastores_in_same_process():

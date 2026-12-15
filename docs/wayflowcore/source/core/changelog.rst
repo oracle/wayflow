@@ -10,11 +10,12 @@ New features
 Improvements
 ^^^^^^^^^^^^
 
-Bug fixes
-^^^^^^^^^
-
 * **Pandas 3 in-memory datastore compatibility**
   In-memory datastores preserve nullable and union-typed property values across pandas versions.
+  Non-nullable boolean and float properties use native column dtypes where possible.
+
+Bug fixes
+^^^^^^^^^
 
 WayFlow 26.3.1
 --------------

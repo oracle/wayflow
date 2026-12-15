@@ -356,6 +356,8 @@ def get_all_server_fixtures_name():
 
 
 def get_all_native_server_fixtures_name():
+    # Map regular fixture names to their separately registered native tool calling counterparts,
+    # such as wayflow_server_http_inmemory → wayflow_server_http_native_inmemory.
     return [
         name.replace("wayflow_server_http_", "wayflow_server_http_native_")
         for name in get_all_server_fixtures_name()
