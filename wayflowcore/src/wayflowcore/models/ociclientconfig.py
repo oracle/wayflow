@@ -379,6 +379,7 @@ def _client_config_to_oci_client_kwargs(
 
 def _client_config_to_oci_openai_client_auth(client_config: OCIClientConfig) -> Any:
     from oci_openai import (  # type: ignore
+        HttpxOciAuth,
         OciInstancePrincipalAuth,
         OciResourcePrincipalAuth,
         OciSessionAuth,
@@ -386,9 +387,21 @@ def _client_config_to_oci_openai_client_auth(client_config: OCIClientConfig) -> 
     )
 
     if isinstance(client_config, OCIClientConfigWithUserAuthentication):
-        raise NotImplementedError(
-            "OCIClientConfigWithUserAuthentication is not usable with api_type != OciAPIType.OCI"
+
+        class _InMemoryApiKeyAuth(HttpxOciAuth):  # type: ignore[misc]
+            def _refresh_signer(self) -> None:
+                # The API key is static and there is no credential file to reload.
+                pass
+
+        user = client_config.user_config
+        signer = oci.signer.Signer(
+            tenancy=user.tenancy,
+            user=user.user,
+            fingerprint=user.fingerprint,
+            private_key_file_location=None,
+            private_key_content=user.key_content,
         )
+        return _InMemoryApiKeyAuth(signer=signer)
     elif isinstance(client_config, OCIClientConfigWithApiKey):
         return OciUserPrincipalAuth(
             config_file=client_config.auth_file_location,

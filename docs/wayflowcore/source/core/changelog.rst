@@ -24,6 +24,12 @@ Improvements
 Bug fixes
 ^^^^^^^^^
 
+* **In-memory OCI authentication for OpenAI-compatible APIs**
+
+  ``OCIGenAIModel`` now uses the private key supplied through ``OCIClientConfigWithUserAuthentication``
+  to sign requests to the OpenAI-compatible Chat Completions and Responses APIs.
+  Previously, WayFlow rejected this configuration before sending the request.
+
 Possibly Breaking Changes
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
