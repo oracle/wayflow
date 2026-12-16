@@ -388,6 +388,8 @@ def _client_config_to_oci_openai_client_auth(client_config: OCIClientConfig) -> 
 
     if isinstance(client_config, OCIClientConfigWithUserAuthentication):
 
+        # OciUserPrincipalAuth only supports file-based credentials, so we need
+        # a separate class for API keys passed directly in memory.
         class _InMemoryApiKeyAuth(HttpxOciAuth):  # type: ignore[misc]
             def _refresh_signer(self) -> None:
                 # The API key is static and there is no credential file to reload.
