@@ -13,10 +13,16 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from wayflowcore.messagelist import Message, MessageContent, TextContent
 from wayflowcore.models import LlmGenerationConfig, LlmModelFactory, OCIGenAIModel, Prompt
-from wayflowcore.models.ociclientconfig import OCIClientConfig, _OCIAuthType
+from wayflowcore.models.ociclientconfig import (
+    OCIClientConfig,
+    _client_config_to_oci_openai_client_auth,
+    _OCIAuthType,
+)
 from wayflowcore.models.ocigenaimodel import (
     ModelProvider,
     OciAPIType,
@@ -88,6 +94,32 @@ def test_ocigenai_model_creation_with_user_authentication(
     assert isinstance(llm, OCIGenAIModel)
     assert llm.client_config.auth_type == _OCIAuthType.API_KEY
     assert llm.client_config == dummy_oci_client_config_with_user_authentication
+
+
+def test_oci_openai_uses_in_memory_user_credentials(
+    dummy_oci_client_config_with_user_authentication,
+):
+    pytest.importorskip("oci_openai")
+    # httpx is a dependency of oci-openai and is required for its authentication flow.
+    import httpx
+
+    user = dummy_oci_client_config_with_user_authentication.user_config
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    user.key_content = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+
+    auth = _client_config_to_oci_openai_client_auth(
+        dummy_oci_client_config_with_user_authentication
+    )
+    request = httpx.Request("POST", "https://example.invalid", json={})
+    signed = next(auth.auth_flow(request))
+
+    assert (
+        f'keyId="{user.tenancy}/{user.user}/{user.fingerprint}"' in signed.headers["authorization"]
+    )
 
 
 def test_oci_user_authentication_config_does_not_print_content(
