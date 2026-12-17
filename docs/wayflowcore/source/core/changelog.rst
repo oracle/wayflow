@@ -21,14 +21,21 @@ Improvements
   In-memory datastores preserve nullable and union-typed property values across pandas versions.
   Non-nullable boolean and float properties use native column dtypes where possible.
 
+* **In-memory OCI authentication for OpenAI-compatible APIs**
+
+  ``OCIGenAIModel`` now supports in-memory API keys supplied through
+  ``OCIClientConfigWithUserAuthentication`` for the OpenAI-compatible Chat Completions
+  and Responses APIs.
+
 Bug fixes
 ^^^^^^^^^
 
-* **In-memory OCI authentication for OpenAI-compatible APIs**
+* **OCI authentication when switching to the Responses API**
 
-  ``OCIGenAIModel`` now uses the private key supplied through ``OCIClientConfigWithUserAuthentication``
-  to sign requests to the OpenAI-compatible Chat Completions and Responses APIs.
-  Previously, WayFlow rejected this configuration before sending the request.
+  WayFlow now uses the in-memory API key supplied through ``OCIClientConfigWithUserAuthentication``
+  when it automatically switches from the native OCI API to the Responses API for GPT-5.4
+  and newer models with tools and reasoning enabled. Previously, the switch caused authentication
+  to fail before WayFlow sent the request.
 
 Possibly Breaking Changes
 ^^^^^^^^^^^^^^^^^^^^^^^^^
