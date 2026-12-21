@@ -216,6 +216,29 @@ def test_openai_compatible_no_arg_tool_uses_object_parameters_schema():
     }
 
 
+@pytest.mark.parametrize(
+    "options,expected_include",
+    [
+        ({"reasoning": {"effort": "low"}}, "reasoning.encrypted_content"),
+        ({"top_logprobs": 2}, "message.output_text.logprobs"),
+    ],
+)
+def test_responses_processor_merges_include_without_mutating_config(options, expected_include):
+    processor = _ResponsesAPIProcessor(
+        model_id="test-model",
+        base_url="http://example.test",
+        api_type=OpenAIAPIType.RESPONSES,
+    )
+    sources = "web_search_call.action.sources"
+    config = LlmGenerationConfig.from_dict({**options, "include": [sources]})
+    original = deepcopy(config.extra_args)
+
+    params = processor._convert_generation_params(config)
+
+    assert params["include"] == [sources, expected_include]
+    assert config.extra_args == original
+
+
 def test_responses_processor_formats_tool_result_as_tool_data():
     processor = _ResponsesAPIProcessor(
         model_id="test-model",
