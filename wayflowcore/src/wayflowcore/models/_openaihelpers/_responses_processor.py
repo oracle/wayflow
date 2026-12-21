@@ -279,6 +279,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
 
     def _convert_openai_response_into_message(self, response: Any) -> "Message":
         from wayflowcore.messagelist import Message
+        from wayflowcore.tracing.span import LlmGenerationSpan
 
         current_tool_requests: List[ToolRequest] = []
         output_contents: List[MessageContent] = []
@@ -340,6 +341,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
             _prompt_cache_key=prompt_cache_key,
         )
 
+        LlmGenerationSpan._record_provider_response(response)
         return message
 
     def _extract_usage(self, response_data: Dict[str, Any]) -> Optional[TokenUsage]:
@@ -379,6 +381,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
     ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
         """Using API: https://platform.openai.com/docs/api-reference/responses-streaming/response"""
         from wayflowcore.messagelist import Message, MessageType
+        from wayflowcore.tracing.span import LlmGenerationSpan
 
         # start the stream
         yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
@@ -427,6 +430,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
                 text_delta = json_object["delta"]
 
             if json_object["type"] == "response.completed":
+                LlmGenerationSpan._record_provider_response(json_object["response"])
                 for output in json_object["response"]["output"]:
                     if output["type"] == "message":
                         try:

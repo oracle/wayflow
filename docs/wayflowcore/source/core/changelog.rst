@@ -27,6 +27,12 @@ Improvements
   ``OCIClientConfigWithUserAuthentication`` for the OpenAI-compatible Chat Completions
   and Responses APIs.
 
+* **Provider responses in LLM generation events**
+
+  Listeners can now access the final OpenAI Responses API response through
+  ``LlmGenerationResponseEvent.provider_response`` for both streaming and non-streaming
+  requests, including on OCI.
+
 Bug fixes
 ^^^^^^^^^
 

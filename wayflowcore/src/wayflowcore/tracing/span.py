@@ -295,6 +295,9 @@ class LlmGenerationSpan(Span):
     """The LLM model that is generating"""
     prompt: "Prompt" = field(default_factory=_required_attribute("prompt", "Prompt"))
     """The prompt that was given to the LLM"""
+    _provider_response: Optional[Dict[str, Any]] = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def to_tracing_info(self, mask_sensitive_information: bool = True) -> Dict[str, Any]:
         return {
@@ -336,8 +339,20 @@ class LlmGenerationSpan(Span):
                 span=self,
                 llm=self.llm,
                 completion=completion,
+                provider_response=self._provider_response,
             )
         )
+
+    @staticmethod
+    def _record_provider_response(response: Dict[str, Any]) -> None:
+        """Save the provider response on the generation span for its LlmGenerationResponseEvent."""
+        # During streaming, the current span can be a ConversationMessageStreamSpan.
+        # Walk from the innermost span outwards to find the nearest LlmGenerationSpan
+        # without overwriting the response of an enclosing generation.
+        for span in reversed(get_active_span_stack()):
+            if isinstance(span, LlmGenerationSpan):
+                span._provider_response = response
+                return
 
 
 @dataclass

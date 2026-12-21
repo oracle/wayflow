@@ -17,7 +17,8 @@ import httpx2
 import pytest
 
 from wayflowcore import Agent, Message, Tool
-from wayflowcore.messagelist import MessageType
+from wayflowcore.events import register_event_listeners
+from wayflowcore.messagelist import MessageList, MessageType
 from wayflowcore.models import (
     LlmCompletion,
     OllamaModel,
@@ -49,6 +50,7 @@ from ..conftest import (
     VLLM_OSS_REASONING_CONFIG,
     llama_api_url,
 )
+from ..events.event_listeners import LlmGenerationResponseEventListener
 from ..testhelpers.testhelpers import retry_test
 from .test_models import REQUIRES_REASONING_PROMPT
 
@@ -488,6 +490,35 @@ async def test_chat_completions_streaming_preserves_terminal_usage():
     assert chunks[-1][2].output_tokens == 2
     assert chunks[-1][2].cached_tokens == 6
     assert chunks[-1][2].total_tokens == 12
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_responses_event_preserves_provider_response(vllm_responses_llm, stream):
+    response = {
+        "id": "resp_test",
+        "output": [
+            {"type": "file_search_call", "status": "completed", "results": [{"score": 0.9}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "hi"}]},
+        ],
+    }
+    listener = LlmGenerationResponseEventListener()
+    with register_event_listeners([listener]):
+        if stream:
+            events = _yield_json_objects({"type": "response.completed", "response": response})
+            with patch.object(vllm_responses_llm, "_post_stream", return_value=events):
+                await MessageList()._append_streaming_message(
+                    vllm_responses_llm.stream_generate_async("Hello")
+                )
+        else:
+            with patch.object(vllm_responses_llm, "_post", return_value=response):
+                await vllm_responses_llm.generate_async("Hello")
+
+    (event,) = listener.triggered_events
+    assert event.completion.message.content == "hi"
+    assert event.provider_response == response
+    assert "resp_test" not in repr(event)
+    assert "provider_response" not in event.to_tracing_info(mask_sensitive_information=False)
 
 
 @pytest.mark.anyio

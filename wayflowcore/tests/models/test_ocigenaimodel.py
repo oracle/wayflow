@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from wayflowcore.events import register_event_listeners
 from wayflowcore.messagelist import Message, MessageContent, TextContent
 from wayflowcore.models import LlmGenerationConfig, LlmModelFactory, OCIGenAIModel, Prompt
 from wayflowcore.models.ociclientconfig import (
@@ -41,6 +42,7 @@ from ..conftest import (
     OCI_REASONING_MODEL_API_KEY_CONFIG,
     compartment_id,
 )
+from ..events.event_listeners import LlmGenerationResponseEventListener
 from ..testhelpers.testhelpers import retry_test
 from .test_models import CHAT_TEXT_PROMPT, REQUIRES_REASONING_PROMPT
 from .test_openaicompatiblemodel import run_responses_tool_call_replay_e2e
@@ -552,3 +554,20 @@ def test_oci_openai_responses_generation_config_supports_reasoning(oci_reasoning
 
     assert len(completion.message.contents) > 0
     assert completion.token_usage is None or completion.token_usage.exact_count
+
+
+def test_oci_openai_responses_event_includes_provider_response(oci_reasoning_model):
+    pytest.importorskip("oci_openai")
+
+    assert isinstance(oci_reasoning_model, OCIGenAIModel)
+    oci_reasoning_model.api_type = OciAPIType.OPENAI_RESPONSES
+
+    listener = LlmGenerationResponseEventListener()
+    with register_event_listeners([listener]):
+        oci_reasoning_model.generate("Reply with OK.")
+
+    (event,) = listener.triggered_events
+    assert event.provider_response is not None
+    assert event.provider_response["id"]
+    assert event.provider_response["status"] == "completed"
+    assert any(item["type"] == "message" for item in event.provider_response["output"])
