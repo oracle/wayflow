@@ -43,6 +43,13 @@ Bug fixes
   and newer models with tools and reasoning enabled. Previously, the switch caused authentication
   to fail before WayFlow sent the request.
 
+* **OpenAI Responses API requests with reasoning or log probabilities**
+
+  When you passed ``include`` through ``LlmGenerationConfig.extra_args`` to request additional
+  information in the API response, WayFlow failed to send the request if reasoning or log
+  probabilities were also enabled. WayFlow now combines your ``include`` list with the one
+  it generates for those options and sends the request.
+
 Possibly Breaking Changes
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 

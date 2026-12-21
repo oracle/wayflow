@@ -252,28 +252,17 @@ class _ResponsesAPIProcessor(_APIProcessor):
             kwargs["temperature"] = generation_config.temperature
         if generation_config.max_tokens is not None:
             kwargs["max_output_tokens"] = generation_config.max_tokens
+
+        kwargs.update(generation_config.extra_args)
+        include = list(kwargs.get("include") or [])
         if generation_config.top_logprobs is not None:
             kwargs["top_logprobs"] = generation_config.top_logprobs
-            kwargs.setdefault("include", [])
-            if "message.output_text.logprobs" not in kwargs["include"]:
-                kwargs["include"].append("message.output_text.logprobs")
-        if generation_config.extra_args:
-            if "reasoning" in generation_config.extra_args:
-                kwargs.setdefault("include", [])
-                if "reasoning.encrypted_content" not in kwargs["include"]:
-                    kwargs["include"].append(
-                        "reasoning.encrypted_content"
-                    )  # Pass reasoning traces if user has configured the reasoning parameter
-
-                if "summary" not in generation_config.extra_args["reasoning"]:
-                    generation_config.extra_args["reasoning"]["summary"] = "auto"
-
-            if "include" in kwargs and "include" in generation_config.extra_args:
-                # prevent overriding any include
-                kwargs["include"].update(generation_config.extra_args["update"])
-                generation_config.extra_args.pop("include")
-
-            kwargs.update(generation_config.extra_args)
+            include.append("message.output_text.logprobs")
+        if kwargs.get("reasoning") is not None:
+            kwargs["reasoning"] = {"summary": "auto", **kwargs["reasoning"]}
+            include.append("reasoning.encrypted_content")
+        if include:
+            kwargs["include"] = list(dict.fromkeys(include))
 
         return kwargs
 
