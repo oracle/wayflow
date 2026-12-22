@@ -20,9 +20,9 @@ from wayflowcore.messagelist import (
 from wayflowcore.tokenusage import TokenUsage
 from wayflowcore.tools import Tool, ToolRequest
 
-from .._requesthelpers import StreamChunkType, TaggedMessageChunkTypeWithTokenUsage
+from .._requesthelpers import StreamChunkType
 from ..llmgenerationconfig import LlmGenerationConfig
-from ..llmmodel import Prompt
+from ..llmmodel import LlmCompletion, Prompt, _StreamChunk
 from ._api_processor import _APIProcessor
 from ._utils import _prepare_openai_compatible_json_schema, _safe_json_loads
 
@@ -268,7 +268,6 @@ class _ResponsesAPIProcessor(_APIProcessor):
 
     def _convert_openai_response_into_message(self, response: Any) -> "Message":
         from wayflowcore.messagelist import Message
-        from wayflowcore.tracing.span import LlmGenerationSpan
 
         current_tool_requests: List[ToolRequest] = []
         output_contents: List[MessageContent] = []
@@ -330,7 +329,6 @@ class _ResponsesAPIProcessor(_APIProcessor):
             _prompt_cache_key=prompt_cache_key,
         )
 
-        LlmGenerationSpan._record_provider_response(response)
         return message
 
     def _extract_usage(self, response_data: Dict[str, Any]) -> Optional[TokenUsage]:
@@ -367,16 +365,16 @@ class _ResponsesAPIProcessor(_APIProcessor):
         self,
         json_object_iterable: AsyncIterable[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[_StreamChunk]:
         """Using API: https://platform.openai.com/docs/api-reference/responses-streaming/response"""
         from wayflowcore.messagelist import Message, MessageType
-        from wayflowcore.tracing.span import LlmGenerationSpan
 
         # start the stream
         yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
 
         text = ""
         final_output_text = None
+        provider_response = None
         tool_calls = []
         token_usage: Optional[TokenUsage] = None
         reasoning_content: Optional[_ReasoningContent] = None
@@ -419,8 +417,8 @@ class _ResponsesAPIProcessor(_APIProcessor):
                 text_delta = json_object["delta"]
 
             if json_object["type"] == "response.completed":
-                LlmGenerationSpan._record_provider_response(json_object["response"])
-                for output in json_object["response"]["output"]:
+                provider_response = json_object["response"]
+                for output in provider_response["output"]:
                     if output["type"] == "message":
                         try:
                             # Workaround: vLLM somtimes returns tool call arguments as a text rather than using the "function_call" message type in Responses API.
@@ -484,7 +482,9 @@ class _ResponsesAPIProcessor(_APIProcessor):
         if post_processing is not None:
             message = post_processing(message)
 
-        yield StreamChunkType.END_CHUNK, message, token_usage
+        yield LlmCompletion(
+            message=message, token_usage=token_usage, _provider_response=provider_response
+        )
 
     def _reasoning_has_content(self, reasoning_object: _ReasoningContent) -> bool:
         if "summary" in reasoning_object and len(reasoning_object["summary"]):

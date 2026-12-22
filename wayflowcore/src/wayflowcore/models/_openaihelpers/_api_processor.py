@@ -12,9 +12,8 @@ from wayflowcore.messagelist import Message
 from wayflowcore.tokenusage import TokenUsage
 from wayflowcore.tools import Tool
 
-from .._requesthelpers import TaggedMessageChunkTypeWithTokenUsage
 from ..llmgenerationconfig import LlmGenerationConfig
-from ..llmmodel import Prompt
+from ..llmmodel import Prompt, _StreamChunk
 from ._utils import _build_request_url, _remove_optional_from_signature
 
 if TYPE_CHECKING:
@@ -85,7 +84,7 @@ class _APIProcessor(ABC):
         self,
         json_object_iterable: AsyncIterable[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[_StreamChunk]:
         """Iterator for streaming chunks"""
         if False:
             yield  # This makes this method recognized as an async generator for typing

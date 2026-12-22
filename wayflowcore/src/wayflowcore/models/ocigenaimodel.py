@@ -61,7 +61,7 @@ from ._requesthelpers import (
     execute_sync_with_retry,
 )
 from .llmgenerationconfig import LlmGenerationConfig
-from .llmmodel import LlmCompletion, LlmModel, Prompt
+from .llmmodel import LlmCompletion, LlmModel, Prompt, _StreamChunk
 from .ociclientconfig import (
     OCIClientConfig,
     ServingMode,
@@ -407,7 +407,13 @@ class OCIGenAIModel(LlmModel):
 
         message = prompt.parse_output(message)
         token_usage = api_processor._extract_usage(response_data)
-        return LlmCompletion(message=message, token_usage=token_usage)
+        return LlmCompletion(
+            message=message,
+            token_usage=token_usage,
+            _provider_response=(
+                response_data if api_processor.api_type == OpenAIAPIType.RESPONSES else None
+            ),
+        )
 
     @staticmethod
     def _generate_openai_sdk_parameters(
@@ -539,8 +545,9 @@ class OCIGenAIModel(LlmModel):
     async def _stream_generate_impl(
         self,
         prompt: Prompt,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[_StreamChunk]:
         prompt, api_processor = self._prepare_prompt_and_api_processor(prompt)
+        chunks: AsyncIterable[_StreamChunk]
         if api_processor is None:
             chunks = self._stream_generate_impl_oci_sdk(prompt)
         else:
@@ -595,7 +602,7 @@ class OCIGenAIModel(LlmModel):
         self,
         prompt: Prompt,
         api_processor: _APIProcessor,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[_StreamChunk]:
         openai_parameters = self._generate_openai_sdk_parameters(prompt, api_processor)
 
         client_args = dict(model=self.model_id, store=False, stream=True, **openai_parameters)

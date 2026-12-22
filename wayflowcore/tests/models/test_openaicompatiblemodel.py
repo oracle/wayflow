@@ -539,9 +539,13 @@ async def test_responses_event_preserves_provider_response(vllm_responses_llm, s
 
     (event,) = listener.triggered_events
     assert event.completion.message.content == "hi"
-    assert event.provider_response == response
+    completion = event.completion
+    assert completion.provider_response == response
+    assert completion == LlmCompletion(completion.message, completion.token_usage)
+    assert "resp_test" not in repr(completion)
+    assert "_provider_response" not in serialize_to_dict(completion)
     assert "resp_test" not in repr(event)
-    assert "provider_response" not in event.to_tracing_info(mask_sensitive_information=False)
+    assert "resp_test" not in str(event.to_tracing_info(mask_sensitive_information=False))
 
 
 @pytest.mark.anyio
@@ -580,15 +584,16 @@ async def test_responses_streaming_preserves_terminal_usage():
     ):
         chunks.append(tagged_chunk)
 
-    assert chunks[-1][1] is not None
-    assert chunks[-1][1].content == "hi"
-    assert chunks[-1][2] is not None
-    assert chunks[-1][2].exact_count is True
-    assert chunks[-1][2].input_tokens == 10
-    assert chunks[-1][2].output_tokens == 4
-    assert chunks[-1][2].cached_tokens == 6
-    assert chunks[-1][2].reasoning_tokens == 3
-    assert chunks[-1][2].total_tokens == 14
+    completion = chunks[-1]
+    assert isinstance(completion, LlmCompletion)
+    assert completion.message.content == "hi"
+    assert completion.token_usage is not None
+    assert completion.token_usage.exact_count is True
+    assert completion.token_usage.input_tokens == 10
+    assert completion.token_usage.output_tokens == 4
+    assert completion.token_usage.cached_tokens == 6
+    assert completion.token_usage.reasoning_tokens == 3
+    assert completion.token_usage.total_tokens == 14
 
 
 def test_model_without_tool_support_raises_when_prompted_with_tools():
