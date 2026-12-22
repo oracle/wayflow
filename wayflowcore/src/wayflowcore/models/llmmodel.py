@@ -58,7 +58,7 @@ class LlmCompletion(SerializableDataclassMixin, SerializableObject):
         return self._provider_response
 
 
-# Providers may yield the full completion instead of an END_CHUNK tuple.
+# The final chunk can be either an END_CHUNK tuple or a full LlmCompletion.
 _StreamChunk = Union[TaggedMessageChunkTypeWithTokenUsage, LlmCompletion]
 
 
