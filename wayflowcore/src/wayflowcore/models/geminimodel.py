@@ -23,9 +23,9 @@ from wayflowcore.tokenusage import TokenUsage
 from ._openaihelpers import _ChatCompletionsAPIProcessor
 from ._openaihelpers._utils import _prepare_openai_compatible_json_schema
 from ._requesthelpers import (
-    LlmStreamChunk,
     StreamChunkType,
     TaggedMessageChunkType,
+    TaggedMessageChunkTypeWithTokenUsage,
     _classify_http_exception_for_retry,
     execute_async_with_retry,
     execute_sync_with_retry,
@@ -241,12 +241,12 @@ class GeminiModel(LlmModel):
         response = await self._acompletion_with_retry(prompt, stream=False)
         return self._completion_from_response(prompt, response)
 
-    async def _stream_generate_impl(self, prompt: Prompt) -> AsyncIterable[LlmStreamChunk]:
+    async def _stream_generate_impl(
+        self, prompt: Prompt
+    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
         stream = await self._acompletion_with_retry(prompt, stream=True)
 
-        yield StreamChunkType.START_CHUNK, Message(
-            content="", message_type=MessageType.AGENT
-        ), None, None
+        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
 
         # Async streaming uses the same accumulation strategy as the sync path:
         # collect partial LiteLLM chunks until we can emit the final Message.
@@ -264,7 +264,6 @@ class GeminiModel(LlmModel):
                         StreamChunkType.TEXT_CHUNK,
                         Message(content=text_delta, message_type=MessageType.AGENT),
                         None,
-                        None,
                     )
 
             final_message = prompt.parse_output(self._stream_state_to_wayflow_message(stream_state))
@@ -272,7 +271,6 @@ class GeminiModel(LlmModel):
                 StreamChunkType.END_CHUNK,
                 final_message,
                 cast(Optional[TokenUsage], stream_state["token_usage"]),
-                None,
             )
         finally:
             completion_stream = stream.completion_stream

@@ -21,7 +21,11 @@ from wayflowcore.serialization.context import DeserializationContext, Serializat
 from wayflowcore.serialization.serializer import SerializableDataclassMixin, SerializableObject
 from wayflowcore.tokenusage import TokenUsage
 
-from ._requesthelpers import LlmStreamChunk, StreamChunkType, TaggedMessageChunkType
+from ._requesthelpers import (
+    StreamChunkType,
+    TaggedMessageChunkType,
+    TaggedMessageChunkTypeWithTokenUsage,
+)
 from .llmgenerationconfig import LlmGenerationConfig
 from .tokenusagehelpers import (
     _get_approximate_num_reasoning_tokens_from_wayflowcore_message,
@@ -52,6 +56,10 @@ class LlmCompletion(SerializableDataclassMixin, SerializableObject):
     def provider_response(self) -> Optional[Dict[str, Any]]:
         """The provider's final response, if available. Its format depends on the API."""
         return self._provider_response
+
+
+# The final chunk can be either an END_CHUNK tuple or a full LlmCompletion.
+_StreamChunk = Union[TaggedMessageChunkTypeWithTokenUsage, LlmCompletion]
 
 
 @dataclass
@@ -302,16 +310,18 @@ class LlmModel(Component, SerializableObject, ABC):
         ) as span:
             logger.debug("LLM generating: %s", prompt)
             completion = None
-            async for (
-                chunk_type,
-                chunk,
-                token_usage,
-                provider_response,
-            ) in self._stream_generate_impl(prompt):
+            async for part in self._stream_generate_impl(prompt):
+                # Providers can yield a full completion or an END_CHUNK tuple. Keep the
+                # full completion for the response event so we retain any provider data,
+                # but always stream just the chunk type and message to callers.
+                if isinstance(part, LlmCompletion):
+                    completion = part
+                    yield StreamChunkType.END_CHUNK, completion.message
+                    continue
+
+                chunk_type, chunk, token_usage = part
                 if chunk_type == StreamChunkType.END_CHUNK and chunk is not None:
-                    completion = LlmCompletion(
-                        message=chunk, token_usage=token_usage, _provider_response=provider_response
-                    )
+                    completion = LlmCompletion(message=chunk, token_usage=token_usage)
                 yield chunk_type, chunk
 
             if completion is None:
@@ -401,8 +411,7 @@ class LlmModel(Component, SerializableObject, ABC):
     async def _generate_impl(self, prompt: Prompt) -> LlmCompletion: ...
 
     @abstractmethod
-    async def _stream_generate_impl(self, prompt: Prompt) -> AsyncIterable[LlmStreamChunk]:
-        """Yield the chunk type, message, token usage and provider response (if available)."""
+    async def _stream_generate_impl(self, prompt: Prompt) -> AsyncIterable[_StreamChunk]:
         # need an implementation otherwise mypy will complain
         yield None  # type: ignore
         raise NotImplementedError()

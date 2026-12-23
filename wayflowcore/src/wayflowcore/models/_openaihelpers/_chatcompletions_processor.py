@@ -19,7 +19,7 @@ from wayflowcore.tokenusage import TokenUsage
 from wayflowcore.tools import Tool, ToolRequest
 from wayflowcore.tools.tools import ExtraContentT
 
-from .._requesthelpers import LlmStreamChunk, StreamChunkType
+from .._requesthelpers import StreamChunkType, TaggedMessageChunkTypeWithTokenUsage
 from ..llmgenerationconfig import LlmGenerationConfig
 from ..llmmodel import Prompt
 from ._api_processor import _APIProcessor
@@ -292,15 +292,13 @@ class _ChatCompletionsAPIProcessor(_APIProcessor):
         self,
         json_object_iterable: AsyncIterable[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> AsyncIterable[LlmStreamChunk]:
+    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
         """Using API: https://platform.openai.com/docs/api-reference/chat-streaming/streaming"""
 
         from wayflowcore.messagelist import Message, MessageType
 
         # start the stream
-        yield StreamChunkType.START_CHUNK, Message(
-            content="", message_type=MessageType.AGENT
-        ), None, None
+        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
 
         text = ""
         tool_deltas = []
@@ -320,7 +318,7 @@ class _ChatCompletionsAPIProcessor(_APIProcessor):
                 token_usage = self._extract_usage(raw_usage)
             yield StreamChunkType.TEXT_CHUNK, Message(
                 content=text_delta, message_type=MessageType.AGENT
-            ), None, None
+            ), None
 
         if len(tool_deltas) > 0:
             message_type = MessageType.TOOL_REQUEST
@@ -332,7 +330,7 @@ class _ChatCompletionsAPIProcessor(_APIProcessor):
         message = Message(content=text, message_type=message_type, tool_requests=tool_calls)
         if post_processing is not None:
             message = post_processing(message)
-        yield StreamChunkType.END_CHUNK, message, token_usage, None
+        yield StreamChunkType.END_CHUNK, message, token_usage
 
     def _convert_tool_deltas_into_tool_requests(self, tool_deltas: List[Any]) -> List[ToolRequest]:
         """Gets tool deltas and return list of proper tool calls"""

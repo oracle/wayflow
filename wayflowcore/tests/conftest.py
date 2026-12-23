@@ -548,12 +548,8 @@ def patch_streaming_llm(
     tool_requests: Optional[Sequence[Union[ToolRequest, ToolRequestT]]] = None,
 ):
     async def stream(*args, **kwargs):
-        yield StreamChunkType.START_CHUNK, Message(
-            content="", message_type=MessageType.AGENT
-        ), None, None
-        yield StreamChunkType.TEXT_CHUNK, Message(
-            content="", message_type=MessageType.AGENT
-        ), None, None
+        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
+        yield StreamChunkType.TEXT_CHUNK, Message(content="", message_type=MessageType.AGENT), None
         yield StreamChunkType.END_CHUNK, Message(
             content=text_output or "",
             role="assistant",
@@ -572,7 +568,7 @@ def patch_streaming_llm(
                 if tool_requests is not None
                 else None
             ),
-        ), None, None
+        ), None
 
     return patch.object(
         llm,

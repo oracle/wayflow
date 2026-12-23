@@ -505,7 +505,6 @@ async def test_chat_completions_streaming_preserves_terminal_usage():
     ):
         chunks.append(tagged_chunk)
 
-    assert all(chunk[3] is None for chunk in chunks)
     assert chunks[-1][1] is not None
     assert chunks[-1][1].content == "hi"
     assert chunks[-1][2] is not None
@@ -586,17 +585,16 @@ async def test_responses_streaming_preserves_terminal_usage():
     ):
         chunks.append(tagged_chunk)
 
-    chunk_type, message, usage, provider_response = chunks[-1]
-    assert chunk_type == StreamChunkType.END_CHUNK
-    assert message.content == "hi"
-    assert provider_response["usage"]["total_tokens"] == 14
-    assert usage is not None
-    assert usage.exact_count is True
-    assert usage.input_tokens == 10
-    assert usage.output_tokens == 4
-    assert usage.cached_tokens == 6
-    assert usage.reasoning_tokens == 3
-    assert usage.total_tokens == 14
+    completion = chunks[-1]
+    assert isinstance(completion, LlmCompletion)
+    assert completion.message.content == "hi"
+    assert completion.token_usage is not None
+    assert completion.token_usage.exact_count is True
+    assert completion.token_usage.input_tokens == 10
+    assert completion.token_usage.output_tokens == 4
+    assert completion.token_usage.cached_tokens == 6
+    assert completion.token_usage.reasoning_tokens == 3
+    assert completion.token_usage.total_tokens == 14
 
 
 def test_model_without_tool_support_raises_when_prompted_with_tools():
