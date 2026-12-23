@@ -15,13 +15,9 @@ from wayflowcore.serialization.serializer import serialize_to_dict
 
 from ._modelhelpers import _supports_tool_role
 from ._openaihelpers import _APIProcessor, _ChatCompletionsAPIProcessor, _ResponsesAPIProcessor
-from ._requesthelpers import (
-    TaggedMessageChunkTypeWithTokenUsage,
-    request_post_with_retries,
-    request_streaming_post_with_retries,
-)
+from ._requesthelpers import request_post_with_retries, request_streaming_post_with_retries
 from .llmgenerationconfig import LlmGenerationConfig
-from .llmmodel import LlmCompletion, LlmModel, Prompt
+from .llmmodel import LlmCompletion, LlmModel, Prompt, _StreamChunk
 from .openaiapitype import OpenAIAPIType
 
 if TYPE_CHECKING:
@@ -164,12 +160,14 @@ class OpenAICompatibleModel(LlmModel):
         message = self._post_process(message)
         message = prompt.parse_output(message)
         return LlmCompletion(
-            message=message, token_usage=api_processor._extract_usage(response_data)
+            message=message,
+            token_usage=api_processor._extract_usage(response_data),
+            _provider_response=(
+                response_data if api_processor.api_type == OpenAIAPIType.RESPONSES else None
+            ),
         )
 
-    async def _stream_generate_impl(
-        self, prompt: "Prompt"
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    async def _stream_generate_impl(self, prompt: "Prompt") -> AsyncIterable[_StreamChunk]:
         prompt = self._pre_process(prompt)
         prompt, api_processor = self._prepare_prompt_and_api_processor(prompt)
         request_args = api_processor._generate_request_params(

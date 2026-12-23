@@ -17,7 +17,8 @@ import httpx2
 import pytest
 
 from wayflowcore import Agent, Message, Tool
-from wayflowcore.messagelist import MessageType
+from wayflowcore.events import register_event_listeners
+from wayflowcore.messagelist import MessageList, MessageType
 from wayflowcore.models import (
     LlmCompletion,
     OllamaModel,
@@ -36,7 +37,7 @@ from wayflowcore.models.llmmodelfactory import LlmModelFactory
 from wayflowcore.models.openaicompatiblemodel import OPEN_API_KEY
 from wayflowcore.property import DictProperty, ObjectProperty, StringProperty, VectorProperty
 from wayflowcore.retrypolicy import RetryPolicy
-from wayflowcore.serialization.serializer import serialize_to_dict
+from wayflowcore.serialization.serializer import serialize, serialize_to_dict
 from wayflowcore.tools import ServerTool, ToolRequest
 from wayflowcore.tools.tools import ToolResult
 from wayflowcore.transforms import CanonicalizationMessageTransform
@@ -49,6 +50,7 @@ from ..conftest import (
     VLLM_OSS_REASONING_CONFIG,
     llama_api_url,
 )
+from ..events.event_listeners import LlmGenerationResponseEventListener
 from ..testhelpers.testhelpers import retry_test
 from .test_models import REQUIRES_REASONING_PROMPT
 
@@ -212,6 +214,29 @@ def test_openai_compatible_no_arg_tool_uses_object_parameters_schema():
         "type": "object",
         "properties": {},
     }
+
+
+@pytest.mark.parametrize(
+    "options,expected_include",
+    [
+        ({"reasoning": {"effort": "low"}}, "reasoning.encrypted_content"),
+        ({"top_logprobs": 2}, "message.output_text.logprobs"),
+    ],
+)
+def test_responses_processor_merges_include_without_mutating_config(options, expected_include):
+    processor = _ResponsesAPIProcessor(
+        model_id="test-model",
+        base_url="http://example.test",
+        api_type=OpenAIAPIType.RESPONSES,
+    )
+    sources = "web_search_call.action.sources"
+    config = LlmGenerationConfig.from_dict({**options, "include": [sources]})
+    original = deepcopy(config.extra_args)
+
+    params = processor._convert_generation_params(config)
+
+    assert params["include"] == [sources, expected_include]
+    assert config.extra_args == original
 
 
 def test_responses_processor_formats_tool_result_as_tool_data():
@@ -491,6 +516,40 @@ async def test_chat_completions_streaming_preserves_terminal_usage():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_responses_event_preserves_provider_response(vllm_responses_llm, stream):
+    response = {
+        "id": "resp_test",
+        "output": [
+            {"type": "file_search_call", "status": "completed", "results": [{"score": 0.9}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "hi"}]},
+        ],
+    }
+    listener = LlmGenerationResponseEventListener()
+    with register_event_listeners([listener]):
+        if stream:
+            events = _yield_json_objects({"type": "response.completed", "response": response})
+            with patch.object(vllm_responses_llm, "_post_stream", return_value=events):
+                await MessageList()._append_streaming_message(
+                    vllm_responses_llm.stream_generate_async("Hello")
+                )
+        else:
+            with patch.object(vllm_responses_llm, "_post", return_value=response):
+                await vllm_responses_llm.generate_async("Hello")
+
+    (event,) = listener.triggered_events
+    assert event.completion.message.content == "hi"
+    completion = event.completion
+    assert completion.provider_response == response
+    assert completion == LlmCompletion(completion.message, completion.token_usage)
+    assert "resp_test" not in repr(completion)
+    assert "_provider_response" not in serialize_to_dict(completion)
+    assert "resp_test" not in serialize(completion)
+    assert "resp_test" not in repr(event)
+    assert "resp_test" not in str(event.to_tracing_info(mask_sensitive_information=False))
+
+
+@pytest.mark.anyio
 async def test_responses_streaming_preserves_terminal_usage():
     processor = _ResponsesAPIProcessor(
         model_id="test-model",
@@ -526,15 +585,16 @@ async def test_responses_streaming_preserves_terminal_usage():
     ):
         chunks.append(tagged_chunk)
 
-    assert chunks[-1][1] is not None
-    assert chunks[-1][1].content == "hi"
-    assert chunks[-1][2] is not None
-    assert chunks[-1][2].exact_count is True
-    assert chunks[-1][2].input_tokens == 10
-    assert chunks[-1][2].output_tokens == 4
-    assert chunks[-1][2].cached_tokens == 6
-    assert chunks[-1][2].reasoning_tokens == 3
-    assert chunks[-1][2].total_tokens == 14
+    completion = chunks[-1]
+    assert isinstance(completion, LlmCompletion)
+    assert completion.message.content == "hi"
+    assert completion.token_usage is not None
+    assert completion.token_usage.exact_count is True
+    assert completion.token_usage.input_tokens == 10
+    assert completion.token_usage.output_tokens == 4
+    assert completion.token_usage.cached_tokens == 6
+    assert completion.token_usage.reasoning_tokens == 3
+    assert completion.token_usage.total_tokens == 14
 
 
 def test_model_without_tool_support_raises_when_prompted_with_tools():

@@ -552,3 +552,17 @@ def test_oci_openai_responses_generation_config_supports_reasoning(oci_reasoning
 
     assert len(completion.message.contents) > 0
     assert completion.token_usage is None or completion.token_usage.exact_count
+
+
+def test_oci_openai_responses_completion_includes_provider_response(oci_reasoning_model):
+    pytest.importorskip("oci_openai")
+
+    assert isinstance(oci_reasoning_model, OCIGenAIModel)
+    oci_reasoning_model.api_type = OciAPIType.OPENAI_RESPONSES
+
+    completion = oci_reasoning_model.generate("Reply with OK.")
+
+    assert completion.provider_response is not None
+    assert completion.provider_response["id"]
+    assert completion.provider_response["status"] == "completed"
+    assert any(item["type"] == "message" for item in completion.provider_response["output"])

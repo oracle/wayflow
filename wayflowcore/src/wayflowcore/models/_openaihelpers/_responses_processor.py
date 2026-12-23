@@ -20,9 +20,9 @@ from wayflowcore.messagelist import (
 from wayflowcore.tokenusage import TokenUsage
 from wayflowcore.tools import Tool, ToolRequest
 
-from .._requesthelpers import StreamChunkType, TaggedMessageChunkTypeWithTokenUsage
+from .._requesthelpers import StreamChunkType
 from ..llmgenerationconfig import LlmGenerationConfig
-from ..llmmodel import Prompt
+from ..llmmodel import LlmCompletion, Prompt, _StreamChunk
 from ._api_processor import _APIProcessor
 from ._utils import _prepare_openai_compatible_json_schema, _safe_json_loads
 
@@ -252,28 +252,17 @@ class _ResponsesAPIProcessor(_APIProcessor):
             kwargs["temperature"] = generation_config.temperature
         if generation_config.max_tokens is not None:
             kwargs["max_output_tokens"] = generation_config.max_tokens
+
+        kwargs.update(generation_config.extra_args)
+        include = list(kwargs.get("include") or [])
         if generation_config.top_logprobs is not None:
             kwargs["top_logprobs"] = generation_config.top_logprobs
-            kwargs.setdefault("include", [])
-            if "message.output_text.logprobs" not in kwargs["include"]:
-                kwargs["include"].append("message.output_text.logprobs")
-        if generation_config.extra_args:
-            if "reasoning" in generation_config.extra_args:
-                kwargs.setdefault("include", [])
-                if "reasoning.encrypted_content" not in kwargs["include"]:
-                    kwargs["include"].append(
-                        "reasoning.encrypted_content"
-                    )  # Pass reasoning traces if user has configured the reasoning parameter
-
-                if "summary" not in generation_config.extra_args["reasoning"]:
-                    generation_config.extra_args["reasoning"]["summary"] = "auto"
-
-            if "include" in kwargs and "include" in generation_config.extra_args:
-                # prevent overriding any include
-                kwargs["include"].update(generation_config.extra_args["update"])
-                generation_config.extra_args.pop("include")
-
-            kwargs.update(generation_config.extra_args)
+            include.append("message.output_text.logprobs")
+        if kwargs.get("reasoning") is not None:
+            kwargs["reasoning"] = {"summary": "auto", **kwargs["reasoning"]}
+            include.append("reasoning.encrypted_content")
+        if include:
+            kwargs["include"] = list(dict.fromkeys(include))
 
         return kwargs
 
@@ -376,7 +365,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
         self,
         json_object_iterable: AsyncIterable[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[_StreamChunk]:
         """Using API: https://platform.openai.com/docs/api-reference/responses-streaming/response"""
         from wayflowcore.messagelist import Message, MessageType
 
@@ -385,6 +374,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
 
         text = ""
         final_output_text = None
+        provider_response = None
         tool_calls = []
         token_usage: Optional[TokenUsage] = None
         reasoning_content: Optional[_ReasoningContent] = None
@@ -427,7 +417,8 @@ class _ResponsesAPIProcessor(_APIProcessor):
                 text_delta = json_object["delta"]
 
             if json_object["type"] == "response.completed":
-                for output in json_object["response"]["output"]:
+                provider_response = json_object["response"]
+                for output in provider_response["output"]:
                     if output["type"] == "message":
                         try:
                             # Workaround: vLLM somtimes returns tool call arguments as a text rather than using the "function_call" message type in Responses API.
@@ -491,7 +482,9 @@ class _ResponsesAPIProcessor(_APIProcessor):
         if post_processing is not None:
             message = post_processing(message)
 
-        yield StreamChunkType.END_CHUNK, message, token_usage
+        yield LlmCompletion(
+            message=message, token_usage=token_usage, _provider_response=provider_response
+        )
 
     def _reasoning_has_content(self, reasoning_object: _ReasoningContent) -> bool:
         if "summary" in reasoning_object and len(reasoning_object["summary"]):

@@ -27,6 +27,12 @@ Improvements
   ``OCIClientConfigWithUserAuthentication`` for the OpenAI-compatible Chat Completions
   and Responses APIs.
 
+* **Provider responses in LLM completions**
+
+  When using the OpenAI Responses API, including on OCI, you can now access the final
+  provider response through ``LlmCompletion.provider_response``. For streaming requests,
+  listeners can read it from ``LlmGenerationResponseEvent.completion.provider_response``.
+
 Bug fixes
 ^^^^^^^^^
 
@@ -36,6 +42,13 @@ Bug fixes
   when it automatically switches from the native OCI API to the Responses API for GPT-5.4
   and newer models with tools and reasoning enabled. Previously, the switch caused authentication
   to fail before WayFlow sent the request.
+
+* **OpenAI Responses API requests with reasoning or log probabilities**
+
+  When you passed ``include`` through ``LlmGenerationConfig.extra_args`` to request additional
+  information in the API response, WayFlow failed to send the request if reasoning or log
+  probabilities were also enabled. WayFlow now combines your ``include`` list with the one
+  it generates for those options and sends the request.
 
 Possibly Breaking Changes
 ^^^^^^^^^^^^^^^^^^^^^^^^^
