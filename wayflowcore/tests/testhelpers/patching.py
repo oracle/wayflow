@@ -11,9 +11,9 @@ from wayflowcore import Message, MessageType
 from wayflowcore.models import (
     LlmCompletion,
     LlmModel,
+    LlmStreamChunk,
     StreamChunkType,
     TaggedMessageChunkType,
-    TaggedMessageChunkTypeWithTokenUsage,
 )
 from wayflowcore.models.openaicompatiblemodel import OpenAICompatibleModel
 from wayflowcore.tools import ToolRequest
@@ -83,15 +83,13 @@ def patch_llm(
 
     def build_iterator_internal(
         msg: "Message",
-    ) -> AsyncIterator[TaggedMessageChunkTypeWithTokenUsage]:
-        async def _iterator(
-            *args: Any, **kwargs: Any
-        ) -> AsyncIterator[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterator[LlmStreamChunk]:
+        async def _iterator(*args: Any, **kwargs: Any) -> AsyncIterator[LlmStreamChunk]:
             yield StreamChunkType.START_CHUNK, Message(
                 content="", message_type=MessageType.AGENT
-            ), None
-            yield StreamChunkType.TEXT_CHUNK, msg, None
-            yield StreamChunkType.END_CHUNK, msg, None
+            ), None, None
+            yield StreamChunkType.TEXT_CHUNK, msg, None, None
+            yield StreamChunkType.END_CHUNK, msg, None, None
 
         return _iterator()
 

@@ -882,8 +882,8 @@ class StreamChunkType(Enum):
 
 
 TaggedMessageChunkType = Tuple[StreamChunkType, Optional["Message"]]
-TaggedMessageChunkTypeWithTokenUsage = Tuple[
-    StreamChunkType, Optional["Message"], Optional[TokenUsage]
+LlmStreamChunk = Tuple[
+    StreamChunkType, Optional["Message"], Optional[TokenUsage], Optional[Dict[str, Any]]
 ]
 
 

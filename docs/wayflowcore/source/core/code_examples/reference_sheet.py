@@ -69,8 +69,8 @@ async def _patch_stream_generate_impl(
     use_tools=True,
     generation_config=None,
 ):
-    yield StreamChunkType.START_CHUNK, Message(content=""), None
-    yield StreamChunkType.END_CHUNK, Message("Hello", MessageType.AGENT), None
+    yield StreamChunkType.START_CHUNK, Message(content=""), None, None
+    yield StreamChunkType.END_CHUNK, Message("Hello", MessageType.AGENT), None, None
 
 
 llm._generate_impl = MethodType(_patch_generate_impl, llm)

@@ -404,9 +404,11 @@ def test_agentspec_tracing_supports_managerworkers_template_transform():
 
     async def _stream_generate_impl(prompt: Prompt):
         completion = await _generate_impl(prompt)
-        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
-        yield StreamChunkType.TEXT_CHUNK, completion.message, None
-        yield StreamChunkType.END_CHUNK, completion.message, None
+        yield StreamChunkType.START_CHUNK, Message(
+            content="", message_type=MessageType.AGENT
+        ), None, None
+        yield StreamChunkType.TEXT_CHUNK, completion.message, None, None
+        yield StreamChunkType.END_CHUNK, completion.message, None, None
 
     with patch.object(llm, "_generate_impl", side_effect=_generate_impl), patch.object(
         llm, "_stream_generate_impl", side_effect=_stream_generate_impl

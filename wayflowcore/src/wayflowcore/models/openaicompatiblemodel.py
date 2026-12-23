@@ -15,9 +15,13 @@ from wayflowcore.serialization.serializer import serialize_to_dict
 
 from ._modelhelpers import _supports_tool_role
 from ._openaihelpers import _APIProcessor, _ChatCompletionsAPIProcessor, _ResponsesAPIProcessor
-from ._requesthelpers import request_post_with_retries, request_streaming_post_with_retries
+from ._requesthelpers import (
+    LlmStreamChunk,
+    request_post_with_retries,
+    request_streaming_post_with_retries,
+)
 from .llmgenerationconfig import LlmGenerationConfig
-from .llmmodel import LlmCompletion, LlmModel, Prompt, _StreamChunk
+from .llmmodel import LlmCompletion, LlmModel, Prompt
 from .openaiapitype import OpenAIAPIType
 
 if TYPE_CHECKING:
@@ -167,7 +171,7 @@ class OpenAICompatibleModel(LlmModel):
             ),
         )
 
-    async def _stream_generate_impl(self, prompt: "Prompt") -> AsyncIterable[_StreamChunk]:
+    async def _stream_generate_impl(self, prompt: "Prompt") -> AsyncIterable[LlmStreamChunk]:
         prompt = self._pre_process(prompt)
         prompt, api_processor = self._prepare_prompt_and_api_processor(prompt)
         request_args = api_processor._generate_request_params(

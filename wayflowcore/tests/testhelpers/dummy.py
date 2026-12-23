@@ -9,7 +9,7 @@ from typing import Annotated, Any, AsyncIterable, Dict, List, Optional, Union
 from wayflowcore._metadata import MetadataType
 from wayflowcore.executors._flowconversation import FlowConversation
 from wayflowcore.messagelist import Message, MessageType
-from wayflowcore.models import StreamChunkType, TaggedMessageChunkTypeWithTokenUsage
+from wayflowcore.models import LlmStreamChunk, StreamChunkType
 from wayflowcore.models.llmmodel import LlmCompletion, LlmModel, Prompt
 from wayflowcore.property import Property
 from wayflowcore.steps.step import Step, StepResult
@@ -108,11 +108,13 @@ class DummyModel(LlmModel):
     async def _stream_generate_impl(
         self,
         prompt: Prompt,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[LlmStreamChunk]:
         final_message = (await self._generate_impl(prompt=prompt)).message
-        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
-        yield StreamChunkType.TEXT_CHUNK, final_message, None
-        yield StreamChunkType.END_CHUNK, final_message, None
+        yield StreamChunkType.START_CHUNK, Message(
+            content="", message_type=MessageType.AGENT
+        ), None, None
+        yield StreamChunkType.TEXT_CHUNK, final_message, None, None
+        yield StreamChunkType.END_CHUNK, final_message, None, None
 
     @property
     def config(self) -> Dict[str, Any]:
@@ -121,7 +123,7 @@ class DummyModel(LlmModel):
 
 def generate_usual_sequence_of_chunk(
     final_message: Message,
-) -> List[TaggedMessageChunkTypeWithTokenUsage]:
+) -> List[LlmStreamChunk]:
     # initial message is just for message type
     initial_start = final_message.copy(contents=None)
     initial_start.tool_requests = None
@@ -135,15 +137,18 @@ def generate_usual_sequence_of_chunk(
             StreamChunkType.START_CHUNK,
             initial_start,
             None,
+            None,
         ),
         (
             StreamChunkType.TEXT_CHUNK,
             text_message,
             None,
+            None,
         ),
         (
             StreamChunkType.END_CHUNK,
             final_message,
+            None,
             None,
         ),
     ]

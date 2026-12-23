@@ -20,9 +20,9 @@ from wayflowcore.messagelist import (
 from wayflowcore.tokenusage import TokenUsage
 from wayflowcore.tools import Tool, ToolRequest
 
-from .._requesthelpers import StreamChunkType
+from .._requesthelpers import LlmStreamChunk, StreamChunkType
 from ..llmgenerationconfig import LlmGenerationConfig
-from ..llmmodel import LlmCompletion, Prompt, _StreamChunk
+from ..llmmodel import Prompt
 from ._api_processor import _APIProcessor
 from ._utils import _prepare_openai_compatible_json_schema, _safe_json_loads
 
@@ -365,12 +365,14 @@ class _ResponsesAPIProcessor(_APIProcessor):
         self,
         json_object_iterable: AsyncIterable[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> AsyncIterable[_StreamChunk]:
+    ) -> AsyncIterable[LlmStreamChunk]:
         """Using API: https://platform.openai.com/docs/api-reference/responses-streaming/response"""
         from wayflowcore.messagelist import Message, MessageType
 
         # start the stream
-        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
+        yield StreamChunkType.START_CHUNK, Message(
+            content="", message_type=MessageType.AGENT
+        ), None, None
 
         text = ""
         final_output_text = None
@@ -447,7 +449,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
             if len(text_delta):
                 yield StreamChunkType.TEXT_CHUNK, Message(
                     content=text_delta, role="assistant"
-                ), None
+                ), None, None
 
         tool_requests: Optional[List[ToolRequest]]
         if len(tool_calls) > 0:
@@ -482,9 +484,7 @@ class _ResponsesAPIProcessor(_APIProcessor):
         if post_processing is not None:
             message = post_processing(message)
 
-        yield LlmCompletion(
-            message=message, token_usage=token_usage, _provider_response=provider_response
-        )
+        yield StreamChunkType.END_CHUNK, message, token_usage, provider_response
 
     def _reasoning_has_content(self, reasoning_object: _ReasoningContent) -> bool:
         if "summary" in reasoning_object and len(reasoning_object["summary"]):

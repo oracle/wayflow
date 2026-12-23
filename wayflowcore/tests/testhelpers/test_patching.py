@@ -12,9 +12,9 @@ from wayflowcore import Message, MessageType, Tool
 from wayflowcore.models import (
     LlmCompletion,
     LlmModel,
+    LlmStreamChunk,
     Prompt,
     TaggedMessageChunkType,
-    TaggedMessageChunkTypeWithTokenUsage,
     VllmModel,
 )
 from wayflowcore.property import StringProperty
@@ -36,9 +36,7 @@ class FakeLLM(LlmModel):
     async def _generate_impl(self, prompt: Prompt) -> LlmCompletion:
         raise AssertionError("This method must be patched!")
 
-    async def _stream_generate_impl(
-        self, prompt: Prompt
-    ) -> Iterator[TaggedMessageChunkTypeWithTokenUsage]:
+    async def _stream_generate_impl(self, prompt: Prompt) -> Iterator[LlmStreamChunk]:
         raise AssertionError("This method must be patched!")
 
     @property

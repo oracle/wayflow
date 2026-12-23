@@ -52,8 +52,8 @@ from ._openaihelpers import _APIProcessor, _ChatCompletionsAPIProcessor, _Respon
 from ._openaihelpers._utils import _safe_json_loads
 from ._requesthelpers import (
     _DEFAULT_RNG,
+    LlmStreamChunk,
     StreamChunkType,
-    TaggedMessageChunkTypeWithTokenUsage,
     _classify_http_exception_for_retry,
     _classify_oci_service_error_for_retry,
     _compute_wait_before_next_attempt,
@@ -61,7 +61,7 @@ from ._requesthelpers import (
     execute_sync_with_retry,
 )
 from .llmgenerationconfig import LlmGenerationConfig
-from .llmmodel import LlmCompletion, LlmModel, Prompt, _StreamChunk
+from .llmmodel import LlmCompletion, LlmModel, Prompt
 from .ociclientconfig import (
     OCIClientConfig,
     ServingMode,
@@ -545,9 +545,8 @@ class OCIGenAIModel(LlmModel):
     async def _stream_generate_impl(
         self,
         prompt: Prompt,
-    ) -> AsyncIterable[_StreamChunk]:
+    ) -> AsyncIterable[LlmStreamChunk]:
         prompt, api_processor = self._prepare_prompt_and_api_processor(prompt)
-        chunks: AsyncIterable[_StreamChunk]
         if api_processor is None:
             chunks = self._stream_generate_impl_oci_sdk(prompt)
         else:
@@ -583,7 +582,7 @@ class OCIGenAIModel(LlmModel):
     async def _stream_generate_impl_oci_sdk(
         self,
         prompt: Prompt,
-    ) -> AsyncIterable[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> AsyncIterable[LlmStreamChunk]:
         self._init_client_if_needed()
         if self._client is None or self._oci_serving_mode is None:
             raise ValueError("Could not initialize the OCI client")
@@ -602,7 +601,7 @@ class OCIGenAIModel(LlmModel):
         self,
         prompt: Prompt,
         api_processor: _APIProcessor,
-    ) -> AsyncIterable[_StreamChunk]:
+    ) -> AsyncIterable[LlmStreamChunk]:
         openai_parameters = self._generate_openai_sdk_parameters(prompt, api_processor)
 
         client_args = dict(model=self.model_id, store=False, stream=True, **openai_parameters)
@@ -722,7 +721,7 @@ class _OciApiFormatter(ABC):
     def convert_oci_chunk_iterator_into_tagged_chunk_iterator(
         iterator: Iterator[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> Iterator[TaggedMessageChunkTypeWithTokenUsage]: ...
+    ) -> Iterator[LlmStreamChunk]: ...
 
     @staticmethod
     def extract_usage(response: Dict[str, Any]) -> Optional[TokenUsage]:
@@ -918,11 +917,13 @@ class _GenericOciApiFormatter(_OciApiFormatter):
     def convert_oci_chunk_iterator_into_tagged_chunk_iterator(
         iterator: Iterator[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> Iterator[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> Iterator[LlmStreamChunk]:
         from wayflowcore.messagelist import Message, MessageType
 
         # start the stream
-        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
+        yield StreamChunkType.START_CHUNK, Message(
+            content="", message_type=MessageType.AGENT
+        ), None, None
 
         accumulated_text = ""
         tool_deltas = []
@@ -961,7 +962,7 @@ class _GenericOciApiFormatter(_OciApiFormatter):
             if text_delta != "":
                 yield StreamChunkType.TEXT_CHUNK, Message(
                     contents=[TextContent(text_delta)], message_type=MessageType.AGENT
-                ), None
+                ), None, None
 
         message_has_tool_calls = len(tool_deltas) > 0
         if message_has_tool_calls:
@@ -975,7 +976,7 @@ class _GenericOciApiFormatter(_OciApiFormatter):
         )
         if post_processing is not None:
             message = post_processing(message)
-        yield StreamChunkType.END_CHUNK, message, token_usage
+        yield StreamChunkType.END_CHUNK, message, token_usage, None
 
 
 class _MetaOciApiFormatter(_GenericOciApiFormatter):
@@ -1227,11 +1228,13 @@ class _CohereOciApiFormatter(_OciApiFormatter):
     def convert_oci_chunk_iterator_into_tagged_chunk_iterator(
         iterator: Iterator[Any],
         post_processing: Optional[Callable[["Message"], "Message"]] = None,
-    ) -> Iterator[TaggedMessageChunkTypeWithTokenUsage]:
+    ) -> Iterator[LlmStreamChunk]:
         from wayflowcore.messagelist import Message, MessageType
 
         # start the stream
-        yield StreamChunkType.START_CHUNK, Message(content="", message_type=MessageType.AGENT), None
+        yield StreamChunkType.START_CHUNK, Message(
+            content="", message_type=MessageType.AGENT
+        ), None, None
 
         tool_calls = []
         accumulated_text = ""
@@ -1273,14 +1276,14 @@ class _CohereOciApiFormatter(_OciApiFormatter):
 
             yield StreamChunkType.TEXT_CHUNK, Message(
                 content=text_content, message_type=MessageType.AGENT
-            ), None
+            ), None, None
 
         final_message = Message(
             content=accumulated_text,
             tool_requests=tool_calls or None,
             role="assistant",
         )
-        yield StreamChunkType.END_CHUNK, final_message, token_usage
+        yield StreamChunkType.END_CHUNK, final_message, token_usage, None
 
 
 def _convert_message_into_cohere_oci_message(

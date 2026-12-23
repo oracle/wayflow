@@ -4,11 +4,7 @@
 # (LICENSE-APACHE or http://www.apache.org/licenses/LICENSE-2.0) or Universal Permissive License
 # (UPL) 1.0 (LICENSE-UPL or https://oss.oracle.com/licenses/upl), at your option.
 
-from ._requesthelpers import (
-    StreamChunkType,
-    TaggedMessageChunkType,
-    TaggedMessageChunkTypeWithTokenUsage,
-)
+from ._requesthelpers import LlmStreamChunk, StreamChunkType, TaggedMessageChunkType
 from .geminimodel import GeminiApiKeyAuth, GeminiCloudAuth, GeminiModel
 from .llmgenerationconfig import LlmGenerationConfig
 from .llmmodel import LlmCompletion, LlmModel, Prompt
@@ -35,6 +31,7 @@ __all__ = [
     "LlmGenerationConfig",
     "LlmModel",
     "LlmModelFactory",
+    "LlmStreamChunk",
     "OCIGenAIModel",
     "OllamaModel",
     "OpenAICompatibleModel",
@@ -44,7 +41,6 @@ __all__ = [
     "StreamChunkType",
     "VllmModel",
     "TaggedMessageChunkType",
-    "TaggedMessageChunkTypeWithTokenUsage",
     "OCIClientConfigWithApiKey",
     "OCIClientConfigWithSecurityToken",
     "OCIClientConfigWithInstancePrincipal",
