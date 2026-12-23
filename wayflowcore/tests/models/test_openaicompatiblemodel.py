@@ -37,7 +37,7 @@ from wayflowcore.models.llmmodelfactory import LlmModelFactory
 from wayflowcore.models.openaicompatiblemodel import OPEN_API_KEY
 from wayflowcore.property import DictProperty, ObjectProperty, StringProperty, VectorProperty
 from wayflowcore.retrypolicy import RetryPolicy
-from wayflowcore.serialization.serializer import serialize_to_dict
+from wayflowcore.serialization.serializer import serialize, serialize_to_dict
 from wayflowcore.tools import ServerTool, ToolRequest
 from wayflowcore.tools.tools import ToolResult
 from wayflowcore.transforms import CanonicalizationMessageTransform
@@ -545,6 +545,7 @@ async def test_responses_event_preserves_provider_response(vllm_responses_llm, s
     assert completion == LlmCompletion(completion.message, completion.token_usage)
     assert "resp_test" not in repr(completion)
     assert "_provider_response" not in serialize_to_dict(completion)
+    assert "resp_test" not in serialize(completion)
     assert "resp_test" not in repr(event)
     assert "resp_test" not in str(event.to_tracing_info(mask_sensitive_information=False))
 
